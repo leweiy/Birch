@@ -5817,7 +5817,8 @@ final class Browser: NSObject, ObservableObject {
     /// may be waiting on its page.
     @discardableResult
     func open(_ url: URL, foreground: Bool, atEnd: Bool = false, from source: Tab? = nil, mayWait: Bool = false,
-              link: Bool = false, loose: Bool = false) -> Tab {
+              link: Bool = false, loose: Bool = false,
+              container: UUID?? = nil) -> Tab {  // fork: a container of its own, rather than the source's
         if websitePopup {
             return tabDestination.open(url, foreground: foreground, atEnd: atEnd, from: source ?? active, mayWait: mayWait, link: link,
                                        loose: loose)
@@ -5834,7 +5835,7 @@ final class Browser: NSObject, ObservableObject {
         let tab = if let source, source.shy, page == nil {
             Tab(shy: true, configuration: Web.configuration(shy: true, store: source.store))
         } else {
-            Tab(configuration: page ?? Web.configuration(space: spaceID, container: source?.containerID))  // fork:
+            Tab(configuration: page ?? Web.configuration(space: spaceID, container: container ?? source?.containerID))  // fork:
         }
         prepare(tab)
         // A link opened from a grouped tab joins its group, only while groups
@@ -7964,6 +7965,11 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         let behind = (webView as? PageView)?.takeBehind() == true
         // Its Open Link in Split View, the same way.
         let beside = (webView as? PageView)?.takeBeside() == true
+        // fork: Open Link in Container ▸ …: the link opens in the container picked.
+        if let picked = ContainerLinkMenu.shared.take(for: webView), let url = action.request.url {
+            open(url, inContainer: picked, from: opener)
+            return nil
+        }
         let popup = windowFeatures.width != nil || windowFeatures.height != nil
             || windowFeatures.toolbarsVisibility?.boolValue == false
         // A link clicked open in a new tab, to a site Settings sends to

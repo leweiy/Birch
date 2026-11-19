@@ -612,6 +612,7 @@ struct SettingsPanel: View {
         case "tabs.switcherLeavesOutPins": Switch(on: $prefs.switcherLeavesOutPins)
         case "tabs.frontBeside": Switch(on: $prefs.frontLinksBeside)
         case "tabs.mirror": Switch(on: $prefs.mirrorsTabs)
+        case "tabs.containers": Pill("New Container…") { ContainerMenu.askNew() }  // fork:
         case "tabs.lazy": Switch(on: $prefs.lazyTabs)
         case "tabs.popupWindows": Switch(on: $prefs.popupWindows)
         case "tabs.sleep":
@@ -865,6 +866,8 @@ struct SettingsPanel: View {
                 ProfileList(browser: browser)
                     .under()
             }
+        case "tabs.containers":  // fork:
+            if !searched { ContainerList().under() }
         case "spaces.links":
             if !searched, prefs.usesSpaces, prefs.sendsLinksToSpaces {
                 SpaceRouteList(prefs: prefs)

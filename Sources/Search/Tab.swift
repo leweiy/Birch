@@ -2448,6 +2448,8 @@ final class PageView: WKWebView {
             item.keyEquivalentModifierMask = []
             item.target = self
             item.action = #selector(openLinkBehind(_:))
+            ContainerLinkMenu.shared.add(to: menu, after: item, page: self,  // fork:
+                                         shy: !configuration.websiteDataStore.isPersistent, open: openLink)
         }
         // Copy Clean Link (#594): under WebKit's Copy Link, the same link
         // without its tracking parameters. On the page itself, under Reload,

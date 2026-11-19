@@ -822,6 +822,7 @@ private struct TabPill: View, Equatable {
         .modifier(OptionClick { if !editing { browser.optionClick(tab) } })
         .overlay { MiddleClick(act: close) }
         .onHover { hovering = $0 }
+        .modifier(ContainerMark(tab: tab, edge: .bottom))  // fork:
         .contextMenu { TabMenu(browser: browser, tab: tab, close: close) }
         .help(pinned || compact ? tab.label : "")
         .animation(nil, value: hovering)
@@ -1645,6 +1646,7 @@ struct TabMenu: View {
             }
             .help("Pages moved to a Space with different sign-ins reopen there.")
         }
+        ContainerMenu(browser: browser, tab: tab)  // fork:
         // Settings › Spaces & Pins › Send links to a space, from here: the
         // tab's site to the space it is in, or back out of it.
         if browser.prefs.usesSpaces, browser.prefs.sendsLinksToSpaces, !tab.shy, !tab.bench,

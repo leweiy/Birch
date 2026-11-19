@@ -139,6 +139,7 @@ extension Browser {
     /// space's), signed in as that container is. Its page reloads there.
     func setContainer(_ tab: Tab, to id: UUID?) {
         guard !tab.shy, !tab.bench, tab.containerID != Containers.known(id) else { return }
+        tab.objectWillChange.send()
         tab.recontain(Containers.known(id), space: spaceID)
         objectWillChange.send()
         if visibleTabIDs.contains(tab.id) { tab.wake() }

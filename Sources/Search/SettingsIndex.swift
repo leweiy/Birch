@@ -71,6 +71,7 @@ enum SettingsIndex {
         .init(id: "memory", page: .tabs, title: "Memory", icon: "moon.zzz"),
         .init(id: "tabbar", page: .tabs, title: "In the tab bar", icon: "number"),
         .init(id: "tabwindows", page: .tabs, title: "Windows", icon: "macwindow.on.rectangle"),
+        .init(id: "containers", page: .tabs, title: "Containers", icon: "square.stack.3d.up"),  // fork:
 
         .init(id: "search", page: .browsing, title: "Searching", icon: "magnifyingglass"),
         .init(id: "links", page: .browsing, title: "Links", icon: "link"),
@@ -276,6 +277,11 @@ enum SettingsIndex {
               title: "Same tabs in every window", detail: "Each window lists the same open tabs in a space, as it lists the same pins",
               more: "A tab opened, closed, moved, grouped or renamed in one window is so in the others. Each window shows the page on its own, so the same tab can be open in two windows at once. Private tabs stay in their window, and closing a window leaves its tabs in the others.",
               keys: ["tabs.mirror"], words: ["mirror", "arc", "sync tabs", "shared tabs", "every window", "all windows", "same tabs", "windows"]),
+        // fork: Containers.swift
+        .init(id: "tabs.containers", group: "containers", icon: "square.stack.3d.up",
+              title: "Containers", detail: "Tabs with their own sign-ins, side by side in the same space",
+              more: "Put a tab in a container from its menu. Tabs opened from it stay in it. Passwords, history and extensions are shared.",
+              words: ["container", "containers", "client", "sign in", "cookies", "isolate"]),
 
         // Browsing
         .init(id: "search.engine", group: "search", icon: "magnifyingglass",
