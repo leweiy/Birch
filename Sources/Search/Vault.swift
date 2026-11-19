@@ -45,8 +45,8 @@ struct Kept: Identifiable, Equatable, Hashable {
 enum Vault {
     /// What every item of ours is tagged with. A test run tags its own, so a
     /// password saved while trying something never sits among the real ones.
-    private static let label = Store.world.map { "Search (\($0))" } ?? "Search"
-
+    /// Search tags its items "Search": Birch must not list or read those.
+    private static let label = Store.world.map { "\(Fork.name) (\($0))" } ?? Fork.name  // fork:
     // MARK: - reading
 
     /// The keychain will list many items, or hand over one secret — not

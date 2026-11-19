@@ -57,8 +57,11 @@ case "$ARCH" in
   x86_64) OUT="build/intel"; SUBFOLDER="/intel" ;;
   *) echo "SEARCH_ARCH is arm64 or x86_64, not “$ARCH”" >&2; exit 1 ;;
 esac
-APP="$OUT/Search.app"
-NAME="Search"
+APP="$OUT/Birch.app"
+# fork: Birch, so it never collides with an installed Search — its own name,
+# bundle id, data folder and keychain items.
+NAME="Birch"
+BUNDLE_ID="com.zach.birch"
 # Asked for with SEARCH_DEV=1, a dev build, on a yellow plate and named for
 # the feature it's built from: "Search-split-view" in the menu bar, the Dock
 # and ⌘Tab, so it's never taken for the installed app beside it, or for the
@@ -105,7 +108,7 @@ MINIMUM="14.0"
 SWIFTFLAGS=(-c "$CONFIG" --arch "$ARCH")
 [ "$CONFIG" = "release" ] && SWIFTFLAGS+=(-Xswiftc -Osize)
 swift build "${SWIFTFLAGS[@]}"
-BINARY="$(swift build "${SWIFTFLAGS[@]}" --show-bin-path)/Search"
+BINARY="$(swift build "${SWIFTFLAGS[@]}" --show-bin-path)/Search"  # the SwiftPM product keeps its name
 [ "$(lipo -archs "$BINARY")" = "$ARCH" ] || { echo "$BINARY is not a $ARCH binary" >&2; exit 1; }
 
 rm -rf "$APP"
@@ -183,7 +186,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>$NAME</string>
   <key>CFBundleDisplayName</key><string>$NAME</string>
   <key>CFBundleExecutable</key><string>$NAME</string>
-  <key>CFBundleIdentifier</key><string>com.officecommun.search</string>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$BUILD</string>
@@ -191,7 +194,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   $ICONNAME
   <key>LSMinimumSystemVersion</key><string>$MINIMUM</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
-  <key>NSHumanReadableCopyright</key><string>© Office Commun · Search</string>
+  <key>NSHumanReadableCopyright</key><string>Birch, a fork of Search by Office Commun</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleScriptEnabled</key><true/>
   <key>OSAScriptingDefinition</key><string>Search.sdef</string>
@@ -291,23 +294,11 @@ fi
 # which the updater refuses to swap anything in under.
 IDENTITY="${SEARCH_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
   | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"' || true)}"
-# Passkeys need an entitlement Apple grants to browsers on request, and a
-# Developer ID provisioning profile that carries it. With the profile next to
-# this script, both go in; without it, the app is signed as before, because
-# a restricted entitlement with no profile behind it is an app that won't open.
+# fork: never the passkeys entitlements or a provisioning profile — both are
+# Office Commun's. Passkeys don't work in Birch; passwords do. Sign with a
+# stable identity (an Apple Development certificate, as SEARCH_SIGN_IDENTITY):
+# ad-hoc, the keychain asks again for saved passwords after every rebuild.
 ENTITLEMENTS="Search.entitlements"
-# A release that ships without it loses passkeys and the keychain items the
-# entitled builds saved (1.0.6, build 202610241534, went out that way from a
-# worktree the git-ignored profile hadn't been copied into): ship refuses.
-if [ "$STEP" = "ship" ] && [ ! -f "Search.provisionprofile" ] && [ -z "${SEARCH_ALLOW_NO_PASSKEYS:-}" ]; then
-  echo "ship: Search.provisionprofile is missing here (it's git-ignored: copy it from the main checkout)" >&2
-  exit 1
-fi
-if [ -f "Search.provisionprofile" ]; then
-  cp "Search.provisionprofile" "$APP/Contents/embedded.provisionprofile"
-  ENTITLEMENTS="Search.passkeys.entitlements"
-  echo "passkeys: profile embedded"
-fi
 if [ -n "$IDENTITY" ]; then
   codesign --force --deep --timestamp --options runtime \
     --entitlements "$ENTITLEMENTS" \

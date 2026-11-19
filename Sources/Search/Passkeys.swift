@@ -37,7 +37,7 @@ import WebKit
 final class Passkeys: NSObject {
     static let shared = Passkeys()
 
-    private static let log = Logger(subsystem: "com.officecommun.search", category: "Passkeys")
+    private static let log = Logger(subsystem: Fork.bundleID, category: "Passkeys")  // fork:
 
     // MARK: - the Mac's permission
 

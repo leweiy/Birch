@@ -1048,10 +1048,10 @@ struct SettingsPanel: View {
                 .aspectRatio(Logomark.canvas.width / Logomark.canvas.height, contentMode: .fit)
                 .frame(height: 34)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Search")
+                Text(Fork.name)  // fork:
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Palette.ink)
-                Text("by Office Commun · version \(Updater.version)")
+                Text("fork of Search \(Upstream.version) by Office Commun · build \(Updater.build)")  // fork:
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.muted)
             }

@@ -124,7 +124,7 @@ final class ApplePasswords: ObservableObject {
     static let shared = ApplePasswords(prefs: Shared.prefs)
     /// Why the helper ended or a pairing was dropped (#1122): states,
     /// durations, command numbers. Never a key, a code, a name or a site.
-    nonisolated static let log = Logger(subsystem: "com.officecommun.search", category: "ApplePasswords")
+    nonisolated static let log = Logger(subsystem: Fork.bundleID, category: "ApplePasswords")  // fork:
     /// How often a paired helper is told a tab came to the front.
     nonisolated static let keepAliveEvery: TimeInterval = 240
 
