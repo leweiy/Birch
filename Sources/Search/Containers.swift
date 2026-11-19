@@ -55,9 +55,12 @@ final class Containers: ObservableObject {
     }
 
     /// Explicit choices and restored tabs bypass this check.
-    static func inherited(from source: Tab?, going url: URL? = nil) -> UUID? {
-        guard let source, let id = source.containerID,
-              let url = url ?? source.address,
+    static func inherited(from source: Tab?, going url: URL) -> UUID? {
+        inherited(source?.containerID ?? source?.firstLoadContainer, going: url)
+    }
+
+    static func inherited(_ candidate: UUID?, going url: URL) -> UUID? {
+        guard let id = known(candidate),
               SpaceRoutes.match(url, in: shared.sites.map { SpaceRoute(site: $0, space: id) }) != nil
         else { return nil }
         return id
@@ -180,7 +183,9 @@ extension Browser {
     /// Container ▸ …: the tab moves to that container's store (nil: the
     /// space's), signed in as that container is. Its page reloads there.
     func setContainer(_ tab: Tab, to id: UUID?) {
-        guard !tab.shy, !tab.bench, tab.containerID != Containers.known(id) else { return }
+        guard !tab.shy, !tab.bench else { return }
+        tab.firstLoadContainer = nil
+        guard tab.containerID != Containers.known(id) else { return }
         tab.objectWillChange.send()
         tab.recontain(Containers.known(id), space: spaceID)
         objectWillChange.send()
@@ -211,8 +216,8 @@ extension Browser {
     /// need a fresh view. Script/sized popups keep their opener for SSO.
     func openOutsideContainer(_ request: URLRequest, from source: Tab, in space: UUID,
                               configuration: WKWebViewConfiguration, foreground: Bool, beside: Bool) -> Tab? {
-        guard source.containerID != nil, request.url != nil,
-              Containers.inherited(from: source, going: request.url) == nil else { return nil }
+        guard source.containerID != nil, let url = request.url,
+              Containers.inherited(from: source, going: url) == nil else { return nil }
         guard let config = configuration.copy() as? WKWebViewConfiguration,
               config.responds(to: NSSelectorFromString("_setRelatedWebView:")) else { source.noteBlocked(request.url); return nil }
         // Keep WebKit's sandbox flags, but detach the view tied to the old store.
@@ -230,7 +235,7 @@ extension Browser {
         }
         if foreground, space != spaceID { switchSpace(to: space) }
         prepare(tab)
-        if let url = request.url { tab.setAddressOptimistically(url) }
+        tab.setAddressOptimistically(url)
         if prefs.usesTabGroups { tab.groupID = source.groupID }
         if space == spaceID {
             insert(tab, at: placeForLink(from: source))

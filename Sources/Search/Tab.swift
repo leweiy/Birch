@@ -324,6 +324,8 @@ final class Tab: ObservableObject, Identifiable {
     /// fork: the container this tab is in, read from its store, so whatever
     /// keeps the configuration keeps the container. Nil for none.
     var containerID: UUID? { shy ? nil : Containers.id(of: store) }
+    /// fork: a blank tab has no destination yet, so its opener's container is only a candidate.
+    var firstLoadContainer: UUID?
     /// Whoever handles navigation and windows for this page; applied when
     /// the page is built, whenever that is.
     weak var delegate: (WKNavigationDelegate & WKUIDelegate)? {
@@ -884,6 +886,7 @@ final class Tab: ObservableObject, Identifiable {
     /// leaves is one Back comes back to — not for another section of the
     /// same page, which only moves the address.
     func show(_ next: InternalPage, stepping: Bool = true) {
+        firstLoadContainer = nil  // fork:
         if let page, page != next, stepping, page.kind != next.kind {
             trail.append(page)
             ahead = []
@@ -1499,6 +1502,14 @@ final class Tab: ObservableObject, Identifiable {
            Browser.extensionHost(of: here) != Browser.extensionHost(of: url) {
             onCross(self, url)
             return
+        }
+        if let candidate = firstLoadContainer {  // fork:
+            firstLoadContainer = nil
+            if isBlank, let browser = delegate as? Browser,
+               let container = Containers.inherited(candidate, going: url) {
+                let space = browser.parked.first { $0.value.tabs.contains { $0 === self } }?.key ?? browser.spaceID
+                recontain(container, space: space)
+            }
         }
         // Set straight away rather than waiting for the observer: the tab has to
         // stop being blank in the same frame the field disappears, or the empty

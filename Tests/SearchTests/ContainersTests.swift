@@ -58,24 +58,29 @@ final class ContainersTests: XCTestCase {
         XCTAssertTrue(Spaces.everyStore.contains { $0 === store }, "privacy and Clear Browsing Data reach it")
     }
 
-    func testCommandTInheritsTheActiveTabsContainer() {
-        _ = front(in: client.id)
-        browser.newTab()
-        XCTAssertEqual(browser.active?.containerID, client.id)
-
-        _ = front(in: nil)
-        browser.newTab()
-        XCTAssertNil(browser.active?.containerID, "⌘T from a normal tab opens with none")
+    func testBlankNewTabPicksTheStoreWhenYouSubmitAnAddress() throws {
+        for destination in ["https://docs.example/", "https://app.example/report"] {
+            _ = front(in: client.id)
+            browser.newTab()
+            XCTAssertNil(browser.active?.containerID)
+            browser.typed = destination
+            browser.submit()
+            let tab = try XCTUnwrap(browser.active)
+            let store = destination.contains("app")
+                ? Containers.store(for: client.id) : Spaces.store(for: browser.spaceID)
+            XCTAssertTrue(tab.web.configuration.websiteDataStore === store)
+        }
     }
 
-    func testCommandTReusesOnlyABlankInTheSameContainer() {
-        _ = front(in: nil)
-        browser.newTab()
-        let plainBlank = browser.active
+    func testReusingABlankTabClearsThePreviousContainerCandidate() {
         _ = front(in: client.id)
         browser.newTab()
-        XCTAssertFalse(browser.active === plainBlank, "a blank with no container isn't reused for a client's ⌘T")
-        XCTAssertEqual(browser.active?.containerID, client.id)
+        let blank = browser.active
+        _ = front(in: nil)
+        browser.newTab()
+        XCTAssertTrue(browser.active === blank)
+        browser.active?.go(to: page)
+        XCTAssertNil(browser.active?.containerID)
     }
 
     func testLinksDuplicatesAndSplitsKeepTheSourceContainer() {
@@ -90,6 +95,7 @@ final class ContainersTests: XCTestCase {
         browser.select(source)
         browser.prefs.splitView = true
         browser.startSplit()
+        browser.active?.go(to: page)
         XCTAssertEqual(browser.active?.containerID, client.id, "Split View pane")
     }
 
@@ -230,7 +236,7 @@ final class ContainersTests: XCTestCase {
         XCTAssertEqual(browser.open(page, foreground: false, from: source, container: .some(other.id)).containerID, other.id)
     }
 
-    func testAllowListChecksDestinationForLinksAndSourceForBlankTabs() {
+    func testAllowListMatchesTheDestinationAndItsSubdomains() {
         let source = front(in: client.id)
         for text in ["https://app.example/x", "https://shop.app.example/x"] {
             XCTAssertEqual(browser.open(URL(string: text)!, foreground: false, from: source).containerID, client.id)
@@ -239,12 +245,11 @@ final class ContainersTests: XCTestCase {
             XCTAssertNil(browser.open(URL(string: text)!, foreground: false, from: source).containerID)
         }
         let outside = browser.open(URL(string: "https://google.com")!, foreground: true, container: .some(client.id))
-        browser.newTab()
-        XCTAssertNil(browser.active?.containerID)
         browser.select(outside)
         browser.prefs.splitView = true
         browser.startSplit()
-        XCTAssertNil(browser.active?.containerID)
+        browser.active?.go(to: page)
+        XCTAssertEqual(browser.active?.containerID, client.id)
     }
 
     func testSharedSiteListNormalizesAndRemovesDomains() {
@@ -257,12 +262,12 @@ final class ContainersTests: XCTestCase {
         XCTAssertEqual(Containers.shared.sites, ["accounts.example"])
     }
 
-    func testLooseNewTabChecksSourceRatherThanTypedDestination() {
+    func testLooseNewTabChecksDestination() {
         let source = front(in: client.id)
         let typed = URL(string: "https://google.com")!
-        XCTAssertEqual(browser.open(typed, foreground: false, from: source, loose: true).containerID, client.id)
+        XCTAssertNil(browser.open(typed, foreground: false, from: source, loose: true).containerID)
         let outside = browser.open(typed, foreground: true, container: .some(client.id))
-        XCTAssertNil(browser.open(page, foreground: false, from: outside, loose: true).containerID)
+        XCTAssertEqual(browser.open(page, foreground: false, from: outside, loose: true).containerID, client.id)
     }
 
     func testWebKitLinkLeavesContainerButScriptPopupKeepsIt() async throws {

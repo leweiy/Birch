@@ -3982,7 +3982,8 @@ final class Browser: NSObject, ObservableObject {
         let current = splittable(shown)
         let right = Tab(shy: current.shy,
                         configuration: current.shy ? Web.configuration(shy: true, store: current.store)
-                            : Web.configuration(space: spaceID, container: Containers.inherited(from: current)))  // fork:
+                            : Web.configuration(space: spaceID))
+        right.firstLoadContainer = current.containerID ?? current.firstLoadContainer  // fork:
         prepare(right)
         right.groupID = current.groupID
         guard let index = tabs.firstIndex(where: { $0.id == current.id }) else { return }
@@ -4002,7 +4003,8 @@ final class Browser: NSObject, ObservableObject {
         guard prefs.splitView, let pair = activeSplit, !pair.isFull, let shown = active, !shown.bench else { return }
         let right = Tab(shy: shown.shy,
                         configuration: shown.shy ? Web.configuration(shy: true, store: shown.store)
-                            : Web.configuration(space: spaceID, container: Containers.inherited(from: shown)))  // fork:
+                            : Web.configuration(space: spaceID))
+        right.firstLoadContainer = shown.containerID ?? shown.firstLoadContainer  // fork:
         prepare(right)
         right.groupID = shown.groupID
         guard let index = tabs.firstIndex(where: { $0.id == shown.id }),
@@ -4418,19 +4420,21 @@ final class Browser: NSObject, ObservableObject {
 
     /// `container`: fork: the one ⌘E's picker chose (nil inside: none),
     /// rather than the active tab's.
-    func newTab(container picked: UUID??) {
+    func newTab(container picked: UUID??, from source: Tab? = nil) {
+        let opener = source ?? active  // fork:
         if websitePopup {
-            if active?.shy == true, picked == nil { tabDestination.newShyTab() } else { tabDestination.newTab(container: picked ?? .some(Containers.inherited(from: active))) }  // fork:
+            tabDestination.newTab(container: picked, from: opener)  // fork:
             return
         }
         // On a private tab, a new one is private too: ⌘T from a page that
         // keeps nothing and landing on one that keeps everything is how a
         // private search ends up in the history.
-        if active?.shy == true, picked == nil {  // fork: ⌘E's pick opens one even from a private tab
+        if opener?.shy == true, picked == nil {  // fork: ⌘E's pick opens one even from a private tab
             newShyTab()
             return
         }
-        let container = picked ?? Containers.inherited(from: active)  // fork:
+        let container = picked ?? nil  // fork:
+        let candidate = picked == nil ? opener?.containerID ?? opener?.firstLoadContainer : nil  // fork:
         // An extension's new tab page, if one asked and you said yes. One
         // added since that also asks is still asked, over the page it would
         // take the place of: which one has new tabs stays yours to say.
@@ -4448,6 +4452,7 @@ final class Browser: NSObject, ObservableObject {
         if let blank = tabs.last(where: { $0.isBlank && !$0.bench && !$0.shy && split(for: $0) == nil
                                           && $0.containerID == container  // fork:
                                           && !(prefs.usesTabGroups && group(of: $0) != nil) }) {
+            blank.firstLoadContainer = candidate  // fork:
             placeBlank(blank)
             if activeID != blank.id { leaving() }
             activeID = blank.id
@@ -4463,6 +4468,7 @@ final class Browser: NSObject, ObservableObject {
             return
         }
         let tab = Tab(configuration: Web.configuration(space: spaceID, container: container))  // fork:
+        tab.firstLoadContainer = candidate  // fork:
         prepare(tab)
         tabs.insert(tab, at: placeForFront())
         leaving()
@@ -5843,7 +5849,7 @@ final class Browser: NSObject, ObservableObject {
         let tab = if let source, source.shy, page == nil {
             Tab(shy: true, configuration: Web.configuration(shy: true, store: source.store))
         } else {
-            Tab(configuration: page ?? Web.configuration(space: spaceID, container: container ?? Containers.inherited(from: source, going: loose ? source?.address : url)))  // fork:
+            Tab(configuration: page ?? Web.configuration(space: spaceID, container: container ?? Containers.inherited(from: source, going: url)))  // fork:
         }
         prepare(tab)
         // A link opened from a grouped tab joins its group, only while groups
@@ -5959,6 +5965,7 @@ final class Browser: NSObject, ObservableObject {
     func arrive(_ url: URL) {
         if let active, active.isBlank, typed.isEmpty, !active.floating,
            active.containerID == nil {  // fork: another app's link is in no container
+            active.firstLoadContainer = nil  // fork:
             active.go(to: url)
             editing = false
         } else {
