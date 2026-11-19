@@ -3818,7 +3818,8 @@ final class Browser: NSObject, ObservableObject {
                 keepsake: keeping ? tab.keepsake.map(Keepsake.init) : nil,
                 // Only with Same tabs in every window on: off, the file is
                 // what it always was.
-                twinID: prefs.mirrorsTabs && twinnable(tab) ? tab.twinID : nil
+                twinID: prefs.mirrorsTabs && twinnable(tab) ? tab.twinID : nil,
+                containerID: tab.pin == nil ? tab.containerID : nil  // fork: pins keep the space's store in v1
             ))
         }
         // The tab you were on isn't kept — a private one: the one kept just
@@ -6254,7 +6255,7 @@ final class Browser: NSObject, ObservableObject {
             // wherever it had been taken since.
             let home = Browser.home(of: entry, at: saved)
             let url = prefs.pinsGoHome ? home ?? saved : saved
-            let tab = Tab(configuration: Web.configuration(space: space))
+            let tab = Tab(configuration: Web.configuration(space: space, container: Containers.known(entry.containerID)))  // fork:
             prepare(tab)
             tab.restore(url: url, title: url == saved ? entry.title : url.host ?? "", name: entry.name,
                         state: url == saved ? entry.keepsake?.state : nil)
