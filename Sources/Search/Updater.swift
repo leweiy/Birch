@@ -116,7 +116,7 @@ final class Updater: ObservableObject {
     private var lastKey: String { "update.checked" }
     nonisolated static let installKey = "update.install"
     /// Settings › About › Install updates on its own. On unless switched off.
-    private var installsOnItsOwn: Bool { Store.settings.object(forKey: Updater.installKey) as? Bool ?? true }
+    private var installsOnItsOwn: Bool { false }  // fork: Birch never downloads, unpacks or swaps a bundle
     /// Where a line goes when there is one to say, handed over at launch.
     private var say: ((String) -> Void)?
 
@@ -170,7 +170,7 @@ final class Updater: ObservableObject {
         say?("Checking for updates…")
         check { [weak self] found in
             guard let self else { return }
-            if found == nil { self.say?("Search is up to date"); return }
+            if found == nil { self.say?("Search \(Upstream.version) is the latest upstream"); return }  // fork:
             // The waiting branch or `take` announces the next state afterward.
         }
     }
@@ -187,7 +187,7 @@ final class Updater: ObservableObject {
             checking = false
             lastChecked = Date()
             Store.settings.set(Date(), forKey: lastKey)
-            guard let found, found.build > Updater.build, found.runsHere else {
+            guard let found, Upstream.isNewer(found.version), found.runsHere else {  // fork: upstream's version, not the build
                 stage = Updater.nothingNewer(after: stage)
                 done(nil)
                 return
@@ -199,7 +199,7 @@ final class Updater: ObservableObject {
             case .waiting(let known) where known == found: break
             case .none, .offered, .waiting:
                 stage = .waiting(found)
-                say?("Search \(found.version) is out — choose Install Update in the Search menu")
+                say?("Search \(found.version) is out upstream")  // fork:
             }
         }
     }

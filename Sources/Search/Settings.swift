@@ -803,7 +803,7 @@ struct SettingsPanel: View {
         case "launcher.little": Switch(on: $prefs.launcherLittle)
         case "note.switcher": Always()
         case "updates.version": versionControl
-        case "updates.auto": Switch(on: $prefs.installsUpdates)
+        case "updates.auto": EmptyView()  // fork: never installs on its own
         case "about.feedback": Pill("Send Feedback") { Links.writeFeedback() }
         case "about.notes": Pill("What's New…") { browser.lead(to: InternalPage(.notes)) }
         case "bench": Switch(on: $prefs.bench)
@@ -1068,7 +1068,7 @@ struct SettingsPanel: View {
         case .none: return "Updates"
         case .fetching(let next): return "Search \(next.version) is downloading…"
         case .ready(let next): return "Search \(next.version) is ready"
-        case .offered(let next), .waiting(let next): return "Search \(next.version) is out"
+        case .offered(let next), .waiting(let next): return "Search \(next.version) is out upstream"  // fork:
         }
     }
 
@@ -1084,7 +1084,7 @@ struct SettingsPanel: View {
         case .offered(let next):
             return next.notes ?? "Open the disk image, the same as the first time"
         case .waiting(let next):
-            return next.notes ?? "Checked and put in place when you press Install"
+            return next.notes ?? "Birch doesn't install it: it's merged into the fork by hand"  // fork:
         }
     }
 
@@ -1098,15 +1098,9 @@ struct SettingsPanel: View {
                 }
             }
             .disabled(updater.checking)
-        case .fetching:
-            Ring(size: 12)
-        case .ready:
-            Pill("Relaunch now", filled: true) { updater.relaunch() }
-        case .offered:
-            Pill(updater.fetchingDisk ? "Downloading…" : "Download", filled: true) { updater.openDisk() }
-                .disabled(updater.fetchingDisk)
-        case .waiting:
-            Pill("Install", filled: true) { updater.install() }
+        // fork: no Install, Download or Relaunch: only the changelog.
+        case .fetching, .ready, .offered, .waiting:
+            Pill("View Changelog", filled: true) { Upstream.openChangelog() }
         }
     }
 

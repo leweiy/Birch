@@ -1950,16 +1950,10 @@ private struct UpdateMenuItem: View {
         case .none:
             Button(updater.checking ? "Checking for Updates…" : "Check for Updates…") { updater.checkByHand() }
                 .disabled(updater.checking)
-        case .waiting:
-            Button("Install Update") { updater.install() }
-        case .fetching:
-            Button("Downloading Update…") {}
-                .disabled(true)
-        case .ready:
-            Button("Restart to Update") { updater.relaunch() }
-        case .offered:
-            Button(updater.fetchingDisk ? "Downloading Update…" : "Download Update…") { updater.openDisk() }
-                .disabled(updater.fetchingDisk)
+        // fork: a release upstream is news, never an install. Only .waiting
+        // happens in Birch; the others say the same rather than install.
+        case .waiting, .fetching, .ready, .offered:
+            Button("View Upstream Changelog") { Upstream.openChangelog() }
         }
     }
 }

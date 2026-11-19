@@ -808,7 +808,7 @@ final class Preferences: ObservableObject {
         didSet {
             store.set(installsUpdates, forKey: Updater.installKey)
             // Switched back on with one waiting: it goes in now.
-            if installsUpdates { Updater.shared.install() }
+            // fork: no install from here — Birch never installs a release.
         }
     }
     /// Separate sets of tabs, each with its own sign-ins (see Spaces.swift).

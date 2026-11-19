@@ -19,4 +19,29 @@ enum Fork {
 /// file at the repo root: merging upstream means bumping both together.
 enum Upstream {
     nonisolated static let version = "1.0.15"
+
+    /// What View Upstream Changelog opens.
+    nonisolated static let changelog = URL(string: "https://searchbrowser.app/changelog")!
+
+    /// Whether a feed's version is newer than the base, number by number:
+    /// 1.0.16 and 1.1 are, 1.0.15 and 1.0.9 aren't. Not the feed's build
+    /// number, which Updater compared: builds are build.sh's timestamps, so
+    /// every Birch build would look newer than any release.
+    nonisolated static func isNewer(_ found: String, than base: String = Upstream.version) -> Bool {
+        func parts(_ text: String) -> [Int] {
+            text.split(separator: ".").map { Int($0.prefix { $0.isNumber }) ?? 0 }
+        }
+        var a = parts(found), b = parts(base)
+        let count = max(a.count, b.count)
+        a += Array(repeating: 0, count: count - a.count)
+        b += Array(repeating: 0, count: count - b.count)
+        return a.lexicographicallyPrecedes(b) ? false : a != b
+    }
+
+    /// The changelog, in a tab of the window in front.
+    @MainActor static func openChangelog() {
+        guard let browser = Browsers.front else { return }
+        browser.open(changelog, foreground: true)
+        Browsers.show(browser)
+    }
 }
