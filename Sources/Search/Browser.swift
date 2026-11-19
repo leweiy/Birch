@@ -4704,7 +4704,10 @@ final class Browser: NSObject, ObservableObject {
         let besideGroups = tabs.contains { $0.id != tab.id && $0.pin == nil && self.group(of: $0) != nil }
         let onlyPins = prefs.newTabAfterLast && !tabs.contains { $0.id != tab.id && $0.pin == nil }
         let onlyKept = besideGroups && !kept(tab) && !tabs.contains { $0.id != tab.id && !kept($0) }
-        if activeID == tab.id, onlyPins || onlyKept {
+        // fork: an empty tab beside only pins or grouped tabs closes too —
+        // upstream kept it, or closed the window — and you land back on the
+        // tab you were on before it, below.
+        if activeID == tab.id, onlyPins || onlyKept, !tab.isBlank {
             if tab.isBlank {
                 if besideGroups {
                     typed = ""
@@ -4748,7 +4751,7 @@ final class Browser: NSObject, ObservableObject {
             // it: it was opened at the end of the row, and its neighbour
             // there is a tab you weren't reading.
             let back = tabBefore(tab)
-            let before = prefs.closeGoesBack || tab.page != nil ? back
+            let before = prefs.closeGoesBack || tab.page != nil || tab.isBlank ? back  // fork: an empty tab goes back
                 : back.flatMap { $0.id == tab.opener ? $0 : nil }
             select(partner ?? before ?? tabs[min(index, tabs.count - 1)])
         }

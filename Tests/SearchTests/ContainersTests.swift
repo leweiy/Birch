@@ -17,6 +17,16 @@ final class ContainersTests: XCTestCase {
         super.setUp()
     }
 
+    /// The test world's folder and settings go with it: its session files
+    /// would otherwise come back as tabs in the next class's browsers.
+    override class func tearDown() {
+        if let world = Store.world, world.hasPrefix("containers-") {
+            try? FileManager.default.removeItem(at: Store.folder)
+            UserDefaults.standard.removePersistentDomain(forName: Fork.bundleID + ".test.\(world)")
+        }
+        super.tearDown()
+    }
+
     override func setUp() {
         _ = NSApplication.shared
         browser = Browser(record: WindowRecord())
