@@ -176,8 +176,34 @@ extension Browser {
 /// Each container with Rename…, its colour and Delete….
 struct ContainerList: View {
     @ObservedObject private var containers = Containers.shared
+    @State private var site = ""
 
     var body: some View {
+        Rule()
+        Line("Sites that inherit containers", "One list for all containers, including subdomains. Empty means none. Sign-in popups keep their opener's container.") {
+            EmptyView()
+        }
+        ForEach(containers.sites, id: \.self) { site in
+            Rule()
+            Line(site) {
+                Pill("Remove") { containers.removeSite(site) }
+            }
+        }
+        Rule()
+        HStack(spacing: 10) {
+            TextField("app.example", text: $site)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Palette.ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Palette.wash, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .onSubmit(addSite)
+            Pill("Add", action: addSite)
+                .disabled(SpaceRoutes.site(site) == nil)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
         ForEach(containers.list) { container in
             Rule()
             Line(container.name, nil) {
@@ -205,6 +231,11 @@ struct ContainerList: View {
                 }
             }
         }
+    }
+
+    private func addSite() {
+        containers.addSite(site)
+        site = ""
     }
 }
 

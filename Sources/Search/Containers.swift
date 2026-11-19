@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import Darwin
 
 // fork: containers. A named, coloured, persistent website data store a tab can
 // be put in, so two tabs side by side — in the same space, the same group —
@@ -35,6 +36,47 @@ final class Containers: ObservableObject {
     private init() { list = Containers.read() }
 
     nonisolated static var file: URL { Store.file("containers.json") }
+
+    // MARK: - inheritance
+
+    static let sitesKey = "containers.sites"
+
+    var sites: [String] { Store.settings.stringArray(forKey: Self.sitesKey) ?? [] }
+
+    func addSite(_ typed: String) {
+        guard let site = SpaceRoutes.site(typed), !sites.contains(site) else { return }
+        objectWillChange.send()
+        Store.settings.set(sites + [site], forKey: Self.sitesKey)
+    }
+
+    func removeSite(_ site: String) {
+        objectWillChange.send()
+        Store.settings.set(sites.filter { $0 != site }, forKey: Self.sitesKey)
+    }
+
+    /// Explicit choices and restored tabs bypass this check.
+    static func inherited(from source: Tab?, going url: URL? = nil) -> UUID? {
+        guard let source, let id = source.containerID,
+              let url = url ?? source.address,
+              SpaceRoutes.match(url, in: shared.sites.map { SpaceRoute(site: $0, space: id) }) != nil
+        else { return nil }
+        return id
+    }
+
+    /// The public configuration can name a different store from WebKit's page.
+    static func usesStore(_ store: WKWebsiteDataStore, in web: WKWebView) -> Bool {
+        let selector = NSSelectorFromString("_pageForTesting")
+        guard web.responds(to: selector),
+              let library = dlopen("/System/Library/Frameworks/WebKit.framework/WebKit", RTLD_LAZY) else { return false }
+        defer { dlclose(library) }
+        guard let symbol = dlsym(library, "WKPageGetWebsiteDataStore") else { return false }
+        typealias Page = @convention(c) (AnyObject, Selector) -> UnsafeRawPointer?
+        typealias PageStore = @convention(c) (UnsafeRawPointer) -> UnsafeRawPointer?
+        guard let page = unsafeBitCast(web.method(for: selector), to: Page.self)(web, selector) else { return false }
+        return withExtendedLifetime(store) {
+            unsafeBitCast(symbol, to: PageStore.self)(page) == UnsafeRawPointer(Unmanaged.passUnretained(store).toOpaque())
+        }
+    }
 
     // MARK: - stores
 
@@ -161,5 +203,47 @@ extension Browser {
             going.forEach { $0.close() }
             writeSession(now: true, space: space, row: kept)
         }
+    }
+}
+
+extension Browser {
+    /// WebKit binds a popup to its opener's store; ordinary off-list links
+    /// need a fresh view. Script/sized popups keep their opener for SSO.
+    func openOutsideContainer(_ request: URLRequest, from source: Tab, in space: UUID,
+                              configuration: WKWebViewConfiguration, foreground: Bool, beside: Bool) -> Tab? {
+        guard source.containerID != nil, request.url != nil,
+              Containers.inherited(from: source, going: request.url) == nil else { return nil }
+        guard let config = configuration.copy() as? WKWebViewConfiguration,
+              config.responds(to: NSSelectorFromString("_setRelatedWebView:")) else { source.noteBlocked(request.url); return nil }
+        // Keep WebKit's sandbox flags, but detach the view tied to the old store.
+        let detach = NSSelectorFromString("_setRelatedWebView:")
+        typealias Detach = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
+        unsafeBitCast(config.method(for: detach), to: Detach.self)(config, detach, nil)
+        let store = Spaces.store(for: space)
+        config.websiteDataStore = store
+        config.userContentController = WKUserContentController()
+        let tab = Tab(configuration: config)
+        guard Containers.usesStore(store, in: tab.web) else {
+            tab.close()
+            source.noteBlocked(request.url)
+            return nil
+        }
+        if foreground, space != spaceID { switchSpace(to: space) }
+        prepare(tab)
+        if let url = request.url { tab.setAddressOptimistically(url) }
+        if prefs.usesTabGroups { tab.groupID = source.groupID }
+        if space == spaceID {
+            insert(tab, at: placeForLink(from: source))
+            if beside { pair(tab, with: source, onLeft: false) }
+        } else if var row = parked[space] {
+            row.tabs.append(tab)
+            parked[space] = row
+            writeSession(now: true, space: space, row: row)
+        } else {
+            return nil
+        }
+        tab.web.load(request)
+        if foreground { select(tab) }
+        return tab
     }
 }

@@ -3982,7 +3982,7 @@ final class Browser: NSObject, ObservableObject {
         let current = splittable(shown)
         let right = Tab(shy: current.shy,
                         configuration: current.shy ? Web.configuration(shy: true, store: current.store)
-                            : Web.configuration(space: spaceID, container: current.containerID))  // fork:
+                            : Web.configuration(space: spaceID, container: Containers.inherited(from: current)))  // fork:
         prepare(right)
         right.groupID = current.groupID
         guard let index = tabs.firstIndex(where: { $0.id == current.id }) else { return }
@@ -4002,7 +4002,7 @@ final class Browser: NSObject, ObservableObject {
         guard prefs.splitView, let pair = activeSplit, !pair.isFull, let shown = active, !shown.bench else { return }
         let right = Tab(shy: shown.shy,
                         configuration: shown.shy ? Web.configuration(shy: true, store: shown.store)
-                            : Web.configuration(space: spaceID, container: shown.containerID))  // fork:
+                            : Web.configuration(space: spaceID, container: Containers.inherited(from: shown)))  // fork:
         prepare(right)
         right.groupID = shown.groupID
         guard let index = tabs.firstIndex(where: { $0.id == shown.id }),
@@ -4420,7 +4420,7 @@ final class Browser: NSObject, ObservableObject {
     /// rather than the active tab's.
     func newTab(container picked: UUID??) {
         if websitePopup {
-            if active?.shy == true { tabDestination.newShyTab() } else { tabDestination.newTab() }
+            if active?.shy == true, picked == nil { tabDestination.newShyTab() } else { tabDestination.newTab(container: picked ?? .some(Containers.inherited(from: active))) }  // fork:
             return
         }
         // On a private tab, a new one is private too: ⌘T from a page that
@@ -4430,7 +4430,7 @@ final class Browser: NSObject, ObservableObject {
             newShyTab()
             return
         }
-        let container = picked ?? active?.containerID  // fork: ⌘T stays in the tab's container
+        let container = picked ?? Containers.inherited(from: active)  // fork:
         // An extension's new tab page, if one asked and you said yes. One
         // added since that also asks is still asked, over the page it would
         // take the place of: which one has new tabs stays yours to say.
@@ -5829,7 +5829,7 @@ final class Browser: NSObject, ObservableObject {
               container: UUID?? = nil) -> Tab {  // fork: a container of its own, rather than the source's
         if websitePopup {
             return tabDestination.open(url, foreground: foreground, atEnd: atEnd, from: source ?? active, mayWait: mayWait, link: link,
-                                       loose: loose)
+                                       loose: loose, container: container)  // fork:
         }
         // One of Search's own pages, from a link, a script or another app:
         // its own tab, one of each (see InternalPages.swift).
@@ -5843,7 +5843,7 @@ final class Browser: NSObject, ObservableObject {
         let tab = if let source, source.shy, page == nil {
             Tab(shy: true, configuration: Web.configuration(shy: true, store: source.store))
         } else {
-            Tab(configuration: page ?? Web.configuration(space: spaceID, container: container ?? source?.containerID))  // fork:
+            Tab(configuration: page ?? Web.configuration(space: spaceID, container: container ?? Containers.inherited(from: source, going: loose ? source?.address : url)))  // fork:
         }
         prepare(tab)
         // A link opened from a grouped tab joins its group, only while groups
@@ -7987,6 +7987,17 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         if clicked, !beside, !popup, action.navigationType == .linkActivated,
            (action.request.httpMethod ?? "GET").uppercased() == "GET",
            let url = action.request.url, sendToSpace(url, from: opener) {
+            return nil
+        }
+        // fork: a regular link outside the allow list uses the everyday store.
+        if !popup, action.navigationType != .other || behind || beside,
+           opener.containerID != nil, let url = action.request.url,
+           Containers.inherited(from: opener, going: url) == nil {
+            let space = parked.first { $0.value.tabs.contains { $0 === opener } }?.key ?? spaceID
+            if let tab = tabDestination.openOutsideContainer(action.request, from: opener, in: space,
+                                                             configuration: configuration, foreground: !behind, beside: beside && !websitePopup) {
+                if clicked { opener.popupGesture.opened(tab.id) }
+            }
             return nil
         }
         // WebKit's copy of the opener's configuration still holds the

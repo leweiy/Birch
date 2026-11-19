@@ -280,7 +280,7 @@ enum SettingsIndex {
         // fork: Containers.swift
         .init(id: "tabs.containers", group: "containers", icon: "square.stack.3d.up",
               title: "Containers", detail: "Tabs with their own sign-ins, side by side in the same space",
-              more: "Put a tab in a container from its menu. Tabs opened from it stay in it. Passwords, history and extensions are shared.",
+              more: "Put a tab in a container from its menu or ⌘E. New tabs inherit it only for sites on the list below. Sign-in popups keep their opener’s container. Passwords, history and extensions are shared.",
               words: ["container", "containers", "client", "sign in", "cookies", "isolate"]),
 
         // Browsing

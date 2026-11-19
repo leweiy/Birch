@@ -29,12 +29,14 @@ final class ContainersTests: XCTestCase {
 
     override func setUp() {
         _ = NSApplication.shared
+        Store.settings.set(["app.example"], forKey: "containers.sites")
         browser = Browser(record: WindowRecord())
         client = Containers.shared.add(named: "Client A", colour: 1)
         other = Containers.shared.add(named: "Client B", colour: 2)
     }
 
     override func tearDown() {
+        Store.settings.removeObject(forKey: "containers.sites")
         browser.closeAll()
         browser = nil
         for container in Containers.shared.list { Containers.shared.delete(container.id) }
@@ -210,4 +212,134 @@ final class ContainersTests: XCTestCase {
         picker.toggle(in: browser)
         XCTAssertFalse(picker.showing(in: browser), "⌘E again puts it away")
     }
+    func testEmptyAllowListStopsAutomaticInheritanceButNotExplicitChoices() {
+        Store.settings.removeObject(forKey: "containers.sites")
+        let source = front(in: client.id)
+        browser.newTab()
+        XCTAssertNil(browser.active?.containerID)
+        XCTAssertNil(browser.open(page, foreground: false, from: source).containerID)
+        browser.select(source)
+        browser.duplicate()
+        XCTAssertNil(browser.active?.containerID)
+        browser.select(source)
+        browser.prefs.splitView = true
+        browser.startSplit()
+        XCTAssertNil(browser.active?.containerID)
+        browser.newTab(container: .some(client.id))
+        XCTAssertEqual(browser.active?.containerID, client.id)
+        XCTAssertEqual(browser.open(page, foreground: false, from: source, container: .some(other.id)).containerID, other.id)
+    }
+
+    func testAllowListChecksDestinationForLinksAndSourceForBlankTabs() {
+        let source = front(in: client.id)
+        for text in ["https://app.example/x", "https://shop.app.example/x"] {
+            XCTAssertEqual(browser.open(URL(string: text)!, foreground: false, from: source).containerID, client.id)
+        }
+        for text in ["https://google.com", "https://notapp.example", "https://app.example.evil.com"] {
+            XCTAssertNil(browser.open(URL(string: text)!, foreground: false, from: source).containerID)
+        }
+        let outside = browser.open(URL(string: "https://google.com")!, foreground: true, container: .some(client.id))
+        browser.newTab()
+        XCTAssertNil(browser.active?.containerID)
+        browser.select(outside)
+        browser.prefs.splitView = true
+        browser.startSplit()
+        XCTAssertNil(browser.active?.containerID)
+    }
+
+    func testSharedSiteListNormalizesAndRemovesDomains() {
+        Containers.shared.addSite(" https://WWW.App.example/path ")
+        XCTAssertEqual(Containers.shared.sites, ["app.example"], "duplicates are normalized")
+        Containers.shared.addSite("*.accounts.example")
+        Containers.shared.addSite("not a domain")
+        XCTAssertEqual(Containers.shared.sites, ["app.example", "accounts.example"])
+        Containers.shared.removeSite("app.example")
+        XCTAssertEqual(Containers.shared.sites, ["accounts.example"])
+    }
+
+    func testLooseNewTabChecksSourceRatherThanTypedDestination() {
+        let source = front(in: client.id)
+        let typed = URL(string: "https://google.com")!
+        XCTAssertEqual(browser.open(typed, foreground: false, from: source, loose: true).containerID, client.id)
+        let outside = browser.open(typed, foreground: true, container: .some(client.id))
+        XCTAssertNil(browser.open(page, foreground: false, from: outside, loose: true).containerID)
+    }
+
+    func testWebKitLinkLeavesContainerButScriptPopupKeepsIt() async throws {
+        let source = front(in: client.id)
+        source.web.stopLoading()
+        source.web.loadHTMLString("<a id='link' href='https://outside.example/' target='_blank'>Outside</a><form id='form' action='https://forms.example/' target='_blank'><input name='query' value='report'></form>", baseURL: page)
+        for _ in 0..<200 {
+            if !source.web.isLoading { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        source.popupGesture.record(origin: nil, kind: "input")
+        _ = try await source.web.evaluateJavaScript("document.getElementById('link').click(); true")
+        for _ in 0..<200 {
+            if browser.tabs.contains(where: { $0 !== source && $0.address?.host == "outside.example" }) { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let link = try XCTUnwrap(browser.tabs.first { $0 !== source && $0.address?.host == "outside.example" })
+        XCTAssertNil(link.containerID, "WebKit must not load an off-list link into the opener's store")
+        source.popupGesture.record(origin: nil, kind: "input")
+        _ = try await source.web.evaluateJavaScript("window.open('https://accounts.example/', '_blank'); true")
+        for _ in 0..<200 {
+            if browser.tabs.contains(where: { $0.address?.host == "accounts.example" }) { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let popup = try XCTUnwrap(browser.tabs.first { $0.address?.host == "accounts.example" })
+        XCTAssertEqual(popup.containerID, client.id, "a script popup keeps its opener for SSO")
+        source.popupGesture.record(origin: nil, kind: "input")
+        _ = try await source.web.evaluateJavaScript("document.getElementById('form').requestSubmit(); true")
+        for _ in 0..<200 {
+            if browser.tabs.contains(where: { $0.address?.host == "forms.example" }) { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let form = try XCTUnwrap(browser.tabs.first { $0.address?.host == "forms.example" })
+        XCTAssertNil(form.containerID, "ordinary form targets follow the destination allow list")
+        XCTAssertEqual(form.address?.query, "query=report")
+
+    }
+
+    func testOffListBackgroundLinkUsesItsParkedSourcesSpace() throws {
+        let source = front(in: client.id)
+        let origin = UUID()
+        browser.parked[origin] = Parked(tabs: [source], active: source.id)
+        let tab = try XCTUnwrap(browser.openOutsideContainer(URLRequest(url: URL(string: "https://outside.example")!),
+                                                           from: source, in: origin, configuration: Web.configuration(container: client.id), foreground: false, beside: false))
+        XCTAssertTrue(tab.store === Spaces.store(for: origin))
+        XCTAssertTrue(browser.parked[origin]?.tabs.contains { $0 === tab } == true)
+        XCTAssertFalse(browser.tabs.contains { $0 === tab })
+        XCTAssertNotEqual(browser.spaceID, origin, "a background link must not switch the visible space")
+        XCTAssertTrue(browser.readRow(origin).tabs.contains { $0.url == "https://outside.example" },
+                      "a background link must survive quitting before its space is visited")
+    }
+
+    func testOffListPopupPreservesSandbox() async throws {
+        let server = try LocalPageServer([
+            "/target": .init(type: "text/html", body: "<title>Restricted</title><script>document.title='Scripts ran'</script>")
+        ])
+        defer { server.stop() }
+        let source = front(in: client.id)
+        source.web.stopLoading()
+        source.web.loadHTMLString("<iframe sandbox='allow-popups allow-same-origin' srcdoc=\"<a id='link' href='\(server.url("/target").absoluteString)' target='_blank'>Open</a>\"></iframe>", baseURL: page)
+        for _ in 0..<200 {
+            if !source.web.isLoading { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        source.popupGesture.record(origin: "https://app.example:0", kind: "input")
+        _ = try await source.web.evaluateJavaScript("document.querySelector('iframe').contentDocument.getElementById('link').click(); true")
+        for _ in 0..<200 {
+            if let tab = browser.tabs.first(where: { $0 !== source && $0.address == server.url("/target") }),
+               !tab.web.isLoading { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let target = try XCTUnwrap(browser.tabs.first { $0 !== source && $0.address == server.url("/target") })
+        XCTAssertNil(target.containerID)
+        XCTAssertTrue(target.web.configuration.websiteDataStore === Spaces.store(for: browser.spaceID))
+        XCTAssertEqual(target.web.title, "Restricted", "rerouting must preserve inherited script restrictions")
+        XCTAssertTrue(Containers.usesStore(Spaces.store(for: browser.spaceID), in: target.web))
+        XCTAssertFalse(Containers.usesStore(Containers.store(for: client.id), in: target.web))
+    }
+
 }

@@ -19,8 +19,23 @@ A field like ⌘T's with the containers listed under it, narrowed as you type
 - ↑/↓ move, Return opens, Escape, a click outside or ⌘E again closes it.
 
 ⌘E is "Use Selection for Find" in Safari and TextEdit; Birch never had
-that command, so nothing moved. ⌘T is unchanged: it inherits the active
-tab's container.
+that command, so nothing moved. ⌘T inherits the active tab’s container only
+when its page is on the shared allow list.
+
+### Only allowed sites inherit a container
+
+Settings › Tabs › Containers has one shared allow list. Add a domain or a
+URL; its subdomains count too. An empty list means nothing inherits.
+
+Links check their destination. ⌘T, the floating new-tab field, Duplicate
+and Split View check the source page. A link preview checks its destination.
+Off-list tabs use the space's everyday session. Existing tabs, restored
+sessions and twins keep their saved container; explicit choices in ⌘E or
+container menus always win.
+
+Script/sized sign-in popups keep the opener's container so SSO can complete.
+Ordinary target=_blank links and the link context menu follow the list.
+Redirects and navigation within an existing tab keep that tab's container.
 
 ## Later
 

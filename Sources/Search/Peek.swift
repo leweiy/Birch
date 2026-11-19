@@ -59,7 +59,7 @@ extension Browser {
         // window's; a private tab's peek is private, with a store of its own.
         let page = Tab(shy: tab.shy,
                        configuration: tab.shy ? Web.configuration(shy: true)
-                           : Web.configuration(space: spaceID, container: tab.containerID))  // fork:
+                           : Web.configuration(space: spaceID, container: Containers.inherited(from: tab, going: url)))  // fork:
         prepare(page)
         page.go(to: url)
         // Not in the row, so extensions are told of it here (see openedAside).
