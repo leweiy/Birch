@@ -152,4 +152,52 @@ final class ContainersTests: XCTestCase {
         let again = Containers.shared.add(named: "Client A")
         XCTAssertNotEqual(again.id, old, "same name, new id, new store: signed out")
     }
+
+    // MARK: - ⌘E's picker
+
+    func testPickerRowsMatchByTyping() {
+        let temp = Container(id: UUID(), name: "Temp", colour: 1)
+        let tempest = Container(id: UUID(), name: "Tempest", colour: 2)
+        let attempt = Container(id: UUID(), name: "Attempt", colour: 3)
+        let list = [attempt, tempest, temp]
+        typealias Pick = ContainerPicker.Pick
+
+        XCTAssertEqual(ContainerPicker.rows(for: "", in: list), [Pick.none] + list.map { .existing($0.id) })
+        XCTAssertEqual(ContainerPicker.rows(for: "  temp ", in: list),
+                       [.existing(tempest.id), .existing(temp.id), .existing(attempt.id)],
+                       "starts-with first, then contains; an exact name offers no Create")
+        XCTAssertEqual(ContainerPicker.rows(for: "temp", in: list).first, .existing(tempest.id))
+        XCTAssertEqual(ContainerPicker.rows(for: "Acme", in: list), [.create("Acme")], "no match: Create is first, so Return makes it")
+        XCTAssertEqual(ContainerPicker.rows(for: "Tem", in: [temp]), [.existing(temp.id), .create("Tem")], "a match comes before Create")
+        XCTAssertEqual(ContainerPicker.rows(for: "TEMP", in: [temp]), [.existing(temp.id)], "case aside")
+        XCTAssertEqual(ContainerPicker.rows(for: "no", in: []), [.none, .create("no")])
+        XCTAssertEqual(ContainerPicker.rows(for: "none", in: []), [.none])
+    }
+
+    func testPickerOpensANewTabWhereChosen() {
+        _ = front(in: client.id)
+        let picker = ContainerPicker.shared
+
+        picker.toggle(in: browser)
+        XCTAssertTrue(picker.showing(in: browser))
+        picker.choose(.existing(other.id))
+        XCTAssertFalse(picker.showing(in: browser))
+        XCTAssertEqual(browser.active?.containerID, other.id)
+        XCTAssertTrue(browser.active?.isBlank == true)
+
+        picker.toggle(in: browser)
+        picker.choose(.none)
+        XCTAssertNil(browser.active?.containerID, "No container, even from a client's tab")
+
+        picker.toggle(in: browser)
+        picker.typed = "Acme"
+        picker.chooseSelected()
+        let made = Containers.shared.list.first { $0.name == "Acme" }
+        XCTAssertNotNil(made, "typed and Return: made on the fly")
+        XCTAssertEqual(browser.active?.containerID, made?.id)
+
+        picker.toggle(in: browser)
+        picker.toggle(in: browser)
+        XCTAssertFalse(picker.showing(in: browser), "⌘E again puts it away")
+    }
 }

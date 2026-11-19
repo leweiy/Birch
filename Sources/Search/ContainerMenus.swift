@@ -207,3 +207,203 @@ struct ContainerList: View {
         }
     }
 }
+
+// MARK: - ⌘E: a new tab in a container, picked by typing
+
+/// New Tab in Container… (⌘E): a field like ⌘T's with the containers under
+/// it, narrowed as you type. A name that matches one picks it; a name that
+/// matches none offers to make it. Return opens a new tab there.
+@MainActor
+final class ContainerPicker: ObservableObject {
+    static let shared = ContainerPicker()
+
+    /// One row under the field.
+    enum Pick: Equatable, Hashable {
+        case none
+        case existing(UUID)
+        case create(String)
+    }
+
+    /// The window it is up in, if any: one at a time, like a menu.
+    @Published private(set) var window: ObjectIdentifier?
+    @Published var typed = "" { didSet { selected = 0 } }
+    @Published var selected = 0
+    private weak var browser: Browser?
+
+    func showing(in browser: Browser) -> Bool { window == ObjectIdentifier(browser) }
+
+    /// ⌘E: up, or put away when already up there, as ⌘T's field is.
+    func toggle(in browser: Browser) {
+        if showing(in: browser) { hide(); return }
+        self.browser = browser
+        typed = ""
+        window = ObjectIdentifier(browser)
+    }
+
+    func hide() {
+        window = nil
+        browser = nil
+    }
+
+    var rows: [Pick] { ContainerPicker.rows(for: typed, in: Containers.shared.list) }
+
+    func move(_ step: Int) {
+        let count = rows.count
+        guard count > 0 else { return }
+        selected = (selected + step + count) % count
+    }
+
+    func chooseSelected() {
+        let rows = rows
+        guard rows.indices.contains(selected) else { return }
+        choose(rows[selected])
+    }
+
+    func choose(_ pick: Pick) {
+        guard let browser else { return hide() }
+        hide()
+        let container: UUID?
+        switch pick {
+        case .none: container = nil
+        case .existing(let id): container = id
+        case .create(let name): container = Containers.shared.add(named: name).id
+        }
+        browser.newTab(container: .some(container))
+    }
+
+    /// What the list shows for what was typed. Nothing typed: None, then
+    /// every container. Otherwise the containers whose names start with it,
+    /// then those that contain it, case aside; None if it starts "none"; and
+    /// Create for a name no container has exactly — first when nothing else
+    /// matches, so Return makes it, and last otherwise, so Return takes the
+    /// match ("temp" picks Temp; "Acme" makes Acme).
+    nonisolated static func rows(for typed: String, in list: [Container]) -> [Pick] {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = name.lowercased()
+        guard !query.isEmpty else { return [.none] + list.map { .existing($0.id) } }
+        let lowered = list.map { ($0, $0.name.lowercased()) }
+        let starts = lowered.filter { $0.1.hasPrefix(query) }.map(\.0)
+        let within = lowered.filter { !$0.1.hasPrefix(query) && $0.1.contains(query) }.map(\.0)
+        var out: [Pick] = (starts + within).map { .existing($0.id) }
+        if "none".hasPrefix(query) { out.append(.none) }
+        if !lowered.contains(where: { $0.1 == query }) && query != "none" {
+            out.append(.create(name))
+        }
+        return out
+    }
+}
+
+/// The picker over the page, in the window it was asked for in.
+struct ContainerPickerOverlay: View {
+    let browser: Browser
+    @ObservedObject private var picker = ContainerPicker.shared
+    @ObservedObject private var containers = Containers.shared
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if picker.showing(in: browser) {
+            ZStack {
+                // The page, out of the way, as under ⌘T's field.
+                Rectangle()
+                    .fill(Palette.ground.opacity(0.74))
+                    .ignoresSafeArea()
+                    .onTapGesture { picker.hide() }
+                VStack(spacing: 8) {
+                    field
+                    list
+                }
+                .frame(width: 520)
+                .padding(.bottom, 60)
+            }
+            .transition(.opacity)
+            .onAppear {
+                // After the page has let the keys go.
+                DispatchQueue.main.async { focused = true }
+            }
+        }
+    }
+
+    private var field: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "square.stack.3d.up")
+                .foregroundStyle(Palette.muted)
+            TextField("New tab in container", text: $picker.typed)
+                .textFieldStyle(.plain)
+                .font(.system(size: 17))
+                .foregroundStyle(Palette.ink)
+                .focused($focused)
+                .onSubmit { picker.chooseSelected() }
+                .onKeyPress(.upArrow) { picker.move(-1); return .handled }
+                .onKeyPress(.downArrow) { picker.move(1); return .handled }
+                .onKeyPress(.escape) { picker.hide(); return .handled }
+        }
+        .frame(height: 22)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 14)
+        .background(Palette.ground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.hairline, lineWidth: 1))
+        .shadow(color: .black.opacity(0.06), radius: 24, y: 8)
+    }
+
+    private var list: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(picker.rows.enumerated()), id: \.element) { index, pick in
+                PickRow(pick: pick, picked: index == picker.selected)
+                    .contentShape(Rectangle())
+                    .onTapGesture { picker.choose(pick) }
+            }
+        }
+        .padding(6)
+        .background(Palette.ground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.hairline, lineWidth: 1))
+        .shadow(color: .black.opacity(0.07), radius: 20, y: 6)
+    }
+
+    private struct PickRow: View {
+        let pick: ContainerPicker.Pick
+        let picked: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            HStack(spacing: 10) {
+                mark.frame(width: 14, height: 14)
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if picked {
+                    Text("↩")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.muted)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(picked ? Palette.wash : hovering ? Palette.hover : .clear)
+            )
+            .onHover { hovering = $0 }
+        }
+
+        private var title: String {
+            switch pick {
+            case .none: return "No container"
+            case .existing(let id): return Containers.container(id)?.name ?? ""
+            case .create(let name): return "Create “\(name)”"
+            }
+        }
+
+        @ViewBuilder private var mark: some View {
+            switch pick {
+            case .none:
+                Image(systemName: "circle.dashed").font(.system(size: 12)).foregroundStyle(Palette.muted)
+            case .existing(let id):
+                Circle().fill(Containers.container(id)?.tint ?? Palette.faint).frame(width: 10, height: 10)
+            case .create:
+                Image(systemName: "plus").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+            }
+        }
+    }
+}

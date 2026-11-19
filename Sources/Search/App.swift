@@ -67,6 +67,8 @@ struct SearchApp: App {
                     .shortcut("file.newTab")
                 Button("New Private Tab") { browser.newShyTab() }
                     .shortcut("file.newPrivateTab")
+                Button("New Tab in Container…") { ContainerPicker.shared.toggle(in: browser) }  // fork:
+                    .shortcut("file.newContainerTab")
                 Button(browser.reopenTitle) { browser.reopen() }
                     .shortcut("file.reopen")
                     .disabled(browser.ghosts.isEmpty && Browsers.lastClosedAt == nil)
@@ -882,6 +884,7 @@ struct ContentView: View {
                     .ignoresSafeArea()
             }
             .overlay { field }
+            .overlay { ContainerPickerOverlay(browser: browser) }  // fork:
             .overlay { panels }
             .overlay { switcherOverlay }
             .overlay(alignment: .topTrailing) {
@@ -1549,6 +1552,10 @@ struct ContentView: View {
         // Escape puts the page back. On a blank tab there is no page to put
         // back, so it belongs to whatever else wants it.
         if event.keyCode == 53 {
+            if ContainerPicker.shared.showing(in: browser) {  // fork:
+                ContainerPicker.shared.hide()
+                return true
+            }
             if browser.editingTab != nil {
                 browser.cancelTabEdit()
                 return true

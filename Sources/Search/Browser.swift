@@ -4414,7 +4414,11 @@ final class Browser: NSObject, ObservableObject {
         typed = ""
     }
 
-    func newTab() {
+    func newTab() { newTab(container: nil) }  // fork:
+
+    /// `container`: fork: the one ⌘E's picker chose (nil inside: none),
+    /// rather than the active tab's.
+    func newTab(container picked: UUID??) {
         if websitePopup {
             if active?.shy == true { tabDestination.newShyTab() } else { tabDestination.newTab() }
             return
@@ -4422,16 +4426,16 @@ final class Browser: NSObject, ObservableObject {
         // On a private tab, a new one is private too: ⌘T from a page that
         // keeps nothing and landing on one that keeps everything is how a
         // private search ends up in the history.
-        if active?.shy == true {
+        if active?.shy == true, picked == nil {  // fork: ⌘E's pick opens one even from a private tab
             newShyTab()
             return
         }
-        let container = active?.containerID  // fork: ⌘T stays in the tab's container
+        let container = picked ?? active?.containerID  // fork: ⌘T stays in the tab's container
         // An extension's new tab page, if one asked and you said yes. One
         // added since that also asks is still asked, over the page it would
         // take the place of: which one has new tabs stays yours to say.
         if #available(macOS 15.4, *), let page = Extensions.shared.newTabPage {
-            let tab = open(page, foreground: true)
+            let tab = open(page, foreground: true, container: .some(container))  // fork:
             summoning = false
             rememberSession()
             Extensions.shared.offerNewTabPage(into: tab)
