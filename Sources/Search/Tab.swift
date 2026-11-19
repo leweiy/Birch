@@ -85,14 +85,19 @@ enum Web {
     /// screen — a parked row made ahead of time (see Spaces.swift).
     /// `store`: a shy tab's own, for one opened from it — a link followed
     /// out of a private page is still signed in to whatever that page was.
-    static func configuration(shy: Bool = false, space: UUID? = nil, store: WKWebsiteDataStore? = nil) -> WKWebViewConfiguration {
+    /// `container`: the tab's container (Containers.swift), whose store wins
+    /// over the space's. Never a shy tab's.
+    static func configuration(shy: Bool = false, space: UUID? = nil, store: WKWebsiteDataStore? = nil,
+                              container: UUID? = nil) -> WKWebViewConfiguration {  // fork:
         let config = WKWebViewConfiguration()
         // The real store, not the ephemeral one: staying signed in between
         // launches is the difference between a browser and a preview pane. A
         // shy tab gets its own store, which exists only while it does — its own
         // cookies, its own sign-ins, and nothing left behind when it closes.
         // With spaces on, each space's tabs share a store of that space's.
-        config.websiteDataStore = store ?? (shy ? .nonPersistent() : MainActor.assumeIsolated { Spaces.store(for: space ?? Spaces.current) })
+        config.websiteDataStore = store ?? (shy ? .nonPersistent() : MainActor.assumeIsolated {
+            container.map(Containers.store(for:)) ?? Spaces.store(for: space ?? Spaces.current)  // fork:
+        })
         // A private tab's store is made right here and is in no list, so the
         // proxy is put on it here too, or a private tab alone would go direct.
         if shy { let own = config.websiteDataStore; MainActor.assumeIsolated { BrowserProxy.shared.attach(own) } }
@@ -316,6 +321,9 @@ final class Tab: ObservableObject, Identifiable {
     var carriesExtensions: Bool { configuration.webExtensionController != nil }
     /// Where its cookies and sign-ins are kept.
     var store: WKWebsiteDataStore { configuration.websiteDataStore }
+    /// fork: the container this tab is in, read from its store, so whatever
+    /// keeps the configuration keeps the container. Nil for none.
+    var containerID: UUID? { shy ? nil : Containers.id(of: store) }
     /// Whoever handles navigation and windows for this page; applied when
     /// the page is built, whenever that is.
     weak var delegate: (WKNavigationDelegate & WKUIDelegate)? {
@@ -1587,6 +1595,7 @@ final class Tab: ObservableObject, Identifiable {
     /// binds the store when the view is made, so keep its restorable state
     /// and build the view again with the destination's store.
     func rehome(in space: UUID) {
+        guard containerID == nil else { return }  // fork: a container's store goes wherever its tab does
         guard !shy, !bench, store !== Spaces.store(for: space) else { return }
         if let built {
             memory = built.isLoading ? nil : built.interactionState
@@ -1596,6 +1605,21 @@ final class Tab: ObservableObject, Identifiable {
             discard()
         }
         configuration = Web.configuration(space: space)
+    }
+
+    /// fork: moved to another container (nil: none), the way rehome moves a
+    /// tab to another space's store: the view is rebuilt against the new
+    /// store, its history and address kept. The caller wakes it if on screen.
+    func recontain(_ container: UUID?, space: UUID) {
+        guard !shy, !bench else { return }
+        if let built {
+            memory = built.isLoading ? nil : built.interactionState
+            pending = address ?? built.url
+            picture = nil
+            cover = nil
+            discard()
+        }
+        configuration = Web.configuration(space: space, container: container)
     }
 
     /// Settings › Videos wait for a click, changed: the page's next view

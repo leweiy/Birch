@@ -233,7 +233,7 @@ enum Spaces {
     /// tab's: each has a store of its own, out of this list on purpose, so
     /// tracking prevention stays on there whatever the switch says.
     @MainActor static var everyStore: [WKWebsiteDataStore] {
-        [Store.websites] + Profiles.madeStores + stores.values
+        [Store.websites] + Profiles.madeStores + stores.values + Containers.madeStores  // fork:
     }
 
     /// The stores one profile's tabs use: its own and its spaces' own.

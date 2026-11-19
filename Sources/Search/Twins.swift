@@ -40,6 +40,7 @@ struct TwinDef: Equatable {
     var title: String
     var name: String?
     var group: UUID?
+    var container: UUID? = nil  // fork: a twin is in its original's container
 }
 
 @MainActor
@@ -241,7 +242,7 @@ extension Browser {
             guard twinnable(tab), let url = tab.pending ?? tab.address ?? tab.page?.url else { return nil }
             let id = tab.twinID ?? UUID()
             tab.twinID = id
-            return TwinDef(id: id, url: url.absoluteString, title: tab.title, name: tab.name, group: tab.groupID)
+            return TwinDef(id: id, url: url.absoluteString, title: tab.title, name: tab.name, group: tab.groupID, container: tab.containerID)  // fork:
         }
     }
 
@@ -378,7 +379,7 @@ extension Browser {
 
     /// This window's tab for a twin, made asleep at its page.
     private func makeTwin(_ def: TwinDef, space: UUID) -> Tab {
-        let tab = Tab(configuration: Web.configuration(space: space))
+        let tab = Tab(configuration: Web.configuration(space: space, container: Containers.known(def.container)))  // fork:
         prepare(tab)
         tab.restore(url: URL(string: def.url) ?? URL(string: "about:blank")!, title: def.title, name: def.name)
         tab.twinID = def.id

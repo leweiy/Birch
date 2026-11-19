@@ -2533,6 +2533,7 @@ final class Browser: NSObject, ObservableObject {
         /// it back with Back, Forward and where it was scrolled to, as Safari
         /// and Chrome do. Held only here, gone with the ghost.
         var keepsake: Keepsake? = nil
+        var container: UUID? = nil  // fork: ⇧⌘T puts it back in its container
 
         var label: String { title.isEmpty ? Address.pretty(url) : title }
     }
@@ -3980,7 +3981,7 @@ final class Browser: NSObject, ObservableObject {
         let current = splittable(shown)
         let right = Tab(shy: current.shy,
                         configuration: current.shy ? Web.configuration(shy: true, store: current.store)
-                            : Web.configuration(space: spaceID))
+                            : Web.configuration(space: spaceID, container: current.containerID))  // fork:
         prepare(right)
         right.groupID = current.groupID
         guard let index = tabs.firstIndex(where: { $0.id == current.id }) else { return }
@@ -4000,7 +4001,7 @@ final class Browser: NSObject, ObservableObject {
         guard prefs.splitView, let pair = activeSplit, !pair.isFull, let shown = active, !shown.bench else { return }
         let right = Tab(shy: shown.shy,
                         configuration: shown.shy ? Web.configuration(shy: true, store: shown.store)
-                            : Web.configuration(space: spaceID))
+                            : Web.configuration(space: spaceID, container: shown.containerID))  // fork:
         prepare(right)
         right.groupID = shown.groupID
         guard let index = tabs.firstIndex(where: { $0.id == shown.id }),
@@ -4424,6 +4425,7 @@ final class Browser: NSObject, ObservableObject {
             newShyTab()
             return
         }
+        let container = active?.containerID  // fork: ⌘T stays in the tab's container
         // An extension's new tab page, if one asked and you said yes. One
         // added since that also asks is still asked, over the page it would
         // take the place of: which one has new tabs stays yours to say.
@@ -4439,6 +4441,7 @@ final class Browser: NSObject, ObservableObject {
         // one in a group: ⌘T's tab is in none, and an empty tab left in a
         // group took the page typed next into it (#1151).
         if let blank = tabs.last(where: { $0.isBlank && !$0.bench && !$0.shy && split(for: $0) == nil
+                                          && $0.containerID == container  // fork:
                                           && !(prefs.usesTabGroups && group(of: $0) != nil) }) {
             placeBlank(blank)
             if activeID != blank.id { leaving() }
@@ -4454,7 +4457,7 @@ final class Browser: NSObject, ObservableObject {
             if #available(macOS 15.4, *) { Extensions.shared.offerNewTabPage(into: blank) }
             return
         }
-        let tab = Tab(configuration: Web.configuration(space: spaceID))
+        let tab = Tab(configuration: Web.configuration(space: spaceID, container: container))  // fork:
         prepare(tab)
         tabs.insert(tab, at: placeForFront())
         leaving()
@@ -4922,7 +4925,7 @@ final class Browser: NSObject, ObservableObject {
         for ghost in members.reversed() {
             // One of Search's own pages opened again since: it stays the one.
             if let own = InternalPage(url: ghost.url), pageTab(own.kind) != nil { continue }
-            let tab = Tab(configuration: Web.configuration(space: spaceID))
+            let tab = Tab(configuration: Web.configuration(space: spaceID, container: Containers.known(ghost.container)))  // fork:
             prepare(tab)
             let group = regroup(ghost)
             tab.groupID = group.id
@@ -4973,7 +4976,7 @@ final class Browser: NSObject, ObservableObject {
             show(own)
             return
         }
-        let tab = Tab(configuration: Web.configuration(space: spaceID))
+        let tab = Tab(configuration: Web.configuration(space: spaceID, container: Containers.known(ghost.container)))  // fork:
         prepare(tab)
         let group = regroup(ghost)
         tab.groupID = group.id
@@ -5026,7 +5029,7 @@ final class Browser: NSObject, ObservableObject {
         ghosts.append(Ghost(url: url, title: tab.title, index: index, groupID: tab.groupID,
                             partner: partner, onLeft: onLeft, was: tab.id, batch: batching?.id,
                             kind: batching?.kind ?? .clear, muted: tab.muted,
-                            keepsake: tab.keepsake.map(Keepsake.init)))
+                            keepsake: tab.keepsake.map(Keepsake.init), container: tab.containerID))  // fork:
         // ⌘Z's to undo, while it stays the last thing done. The row is read
         // once the close is through: a tab in front still to be chosen, a
         // bulk close's other tabs still to go.
@@ -5831,7 +5834,7 @@ final class Browser: NSObject, ObservableObject {
         let tab = if let source, source.shy, page == nil {
             Tab(shy: true, configuration: Web.configuration(shy: true, store: source.store))
         } else {
-            Tab(configuration: page ?? Web.configuration(space: spaceID))
+            Tab(configuration: page ?? Web.configuration(space: spaceID, container: source?.containerID))  // fork:
         }
         prepare(tab)
         // A link opened from a grouped tab joins its group, only while groups
@@ -5875,7 +5878,7 @@ final class Browser: NSObject, ObservableObject {
             Tab(shy: true, bench: tab.bench, configuration: page
                 ?? Web.configuration(shy: true, store: tab.store.isPersistent ? nil : tab.store))
         } else {
-            Tab(bench: tab.bench, configuration: page ?? Web.configuration(space: spaceID))
+            Tab(bench: tab.bench, configuration: page ?? Web.configuration(space: spaceID, container: tab.containerID))  // fork:
         }
         // Preserve the sign-in popup's link to the page that opened it —
         // and, since a website can now start the swap, what you made of the
@@ -5945,7 +5948,8 @@ final class Browser: NSObject, ObservableObject {
     /// the page rather than staying behind as an empty one; otherwise the
     /// page gets a tab of its own, in front.
     func arrive(_ url: URL) {
-        if let active, active.isBlank, typed.isEmpty, !active.floating {
+        if let active, active.isBlank, typed.isEmpty, !active.floating,
+           active.containerID == nil {  // fork: another app's link is in no container
             active.go(to: url)
             editing = false
         } else {
