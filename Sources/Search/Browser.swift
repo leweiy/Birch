@@ -4435,11 +4435,14 @@ final class Browser: NSObject, ObservableObject {
         }
         let container = picked ?? nil  // fork:
         let candidate = picked == nil ? opener?.containerID ?? opener?.firstLoadContainer : nil  // fork:
+        // fork: ⌘T from a tab in a group opens in that group.
+        let group = prefs.usesTabGroups ? opener.flatMap { self.group(of: $0) } : nil
         // An extension's new tab page, if one asked and you said yes. One
         // added since that also asks is still asked, over the page it would
         // take the place of: which one has new tabs stays yours to say.
         if #available(macOS 15.4, *), let page = Extensions.shared.newTabPage {
             let tab = open(page, foreground: true, container: .some(container))  // fork:
+            tab.groupID = group  // fork:
             summoning = false
             rememberSession()
             Extensions.shared.offerNewTabPage(into: tab)
@@ -4451,7 +4454,7 @@ final class Browser: NSObject, ObservableObject {
         // group took the page typed next into it (#1151).
         if let blank = tabs.last(where: { $0.isBlank && !$0.bench && !$0.shy && split(for: $0) == nil
                                           && $0.containerID == container  // fork:
-                                          && !(prefs.usesTabGroups && group(of: $0) != nil) }) {
+                                          && (prefs.usesTabGroups ? self.group(of: $0) : nil) == group }) {  // fork: in this group, or none
             blank.firstLoadContainer = candidate  // fork:
             placeBlank(blank)
             if activeID != blank.id { leaving() }
@@ -4469,6 +4472,7 @@ final class Browser: NSObject, ObservableObject {
         }
         let tab = Tab(configuration: Web.configuration(space: spaceID, container: container))  // fork:
         tab.firstLoadContainer = candidate  // fork:
+        tab.groupID = group  // fork:
         prepare(tab)
         tabs.insert(tab, at: placeForFront())
         leaving()
@@ -4650,6 +4654,7 @@ final class Browser: NSObject, ObservableObject {
     /// behind; closing that blank tab closes the window.
     func close(_ tab: Tab) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        defer { Containers.shared.dropIfUnused(tab.containerID, from: self) }  // fork:
         // Its peek, hidden or not, goes with it.
         if peekFrom == tab.id { closePeek() }
         let pair = split(for: tab)

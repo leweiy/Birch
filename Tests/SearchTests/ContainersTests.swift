@@ -171,6 +171,39 @@ final class ContainersTests: XCTestCase {
         XCTAssertNotEqual(again.id, old, "same name, new id, new store: signed out")
     }
 
+    func testClosingItsLastTabDeletesTheContainer() async {
+        let first = front(in: client.id)
+        let second = front(in: client.id)
+        _ = front(in: nil)
+        browser.close(first)
+        await Task.yield()
+        XCTAssertNotNil(Containers.known(client.id), "a tab still open in it")
+        browser.close(second)
+        let gone = expectation(description: "dropped")
+        DispatchQueue.main.async { gone.fulfill() }
+        await fulfillment(of: [gone])
+        XCTAssertNil(Containers.known(client.id), "its last tab closed, it goes")
+        XCTAssertNotNil(Containers.known(other.id), "one never opened stays until a tab of its closes")
+    }
+
+    func testNewTabInAGroupJoinsIt() {
+        let grouped = browser.prefs.usesTabGroups
+        defer { browser.prefs.usesTabGroups = grouped }
+        browser.prefs.usesTabGroups = true
+        let tab = front(in: nil)
+        let group = browser.addTabGroup(containing: tab)
+        browser.select(tab)
+        browser.newTab()
+        XCTAssertEqual(browser.active.flatMap { browser.group(of: $0) }, group)
+        XCTAssertNotEqual(browser.activeID, tab.id)
+    }
+
+    func testWhiteAndYellowAreContainerColours() {
+        XCTAssertEqual(Array(Container.colourNames.suffix(2)), ["White", "Yellow"])
+        XCTAssertEqual(Container.colours.count, Container.colourNames.count)
+        XCTAssertEqual(Spaces.colourNames.count, 6, "a space's palette is upstream's")
+    }
+
     // MARK: - ⌘E's picker
 
     func testPickerRowsMatchByTyping() {

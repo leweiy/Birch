@@ -6,6 +6,19 @@ upstream merges stay clean.
 
 ## Done
 
+### Containers clean up after themselves
+
+A container is deleted, store and sign-ins with it, when its last tab closes
+or moves out of it (in every window and parked space). One made in Settings
+stays until a tab of its has closed. White and Yellow join the container
+colours; spaces keep upstream's palette.
+
+### ⌘T in a group stays in it
+
+A new tab opened from a tab in a group joins that group, and an empty tab
+already in that group is reused. Open groups in the column have a thin line
+down their tabs' indent, so two open groups read apart.
+
 ### ⌘E: New Tab in Container…
 
 A field like ⌘T's with the containers listed under it, narrowed as you type

@@ -19,12 +19,20 @@ import Darwin
 struct Container: Codable, Identifiable, Equatable {
     var id: UUID
     var name: String
-    /// An index into Spaces.colours, as a space's is. 0 is none and draws no bar.
+    /// An index into Container.colours: Spaces.colours plus a few of its
+    /// own, so saved indices keep their colour. 0 is none and draws no bar.
     var colour: Int
 
     var tint: Color? {
-        colour > 0 && Spaces.colours.indices.contains(colour) ? Spaces.colours[colour] : nil
+        colour > 0 && Self.colours.indices.contains(colour) ? Self.colours[colour] : nil
     }
+
+    // fork: white and yellow for containers only; a space's palette is upstream's.
+    static let colours: [Color] = Spaces.colours + [
+        Color(red: 0.92, green: 0.92, blue: 0.94), // white
+        Color(red: 0.95, green: 0.80, blue: 0.15), // yellow
+    ]
+    static let colourNames = Spaces.colourNames + ["White", "Yellow"]
 }
 
 @MainActor
@@ -126,7 +134,7 @@ final class Containers: ObservableObject {
     func add(named name: String, colour: Int? = nil) -> Container {
         // The next colour round the palette, skipping none, so two new ones
         // never look alike until there are more than the palette holds.
-        let picked = colour ?? 1 + list.count % (Spaces.colours.count - 1)
+        let picked = colour ?? 1 + list.count % (Container.colours.count - 1)
         let made = Container(id: UUID(), name: name, colour: picked)
         list.append(made)
         write()
@@ -141,7 +149,7 @@ final class Containers: ObservableObject {
     }
 
     func recolour(_ id: UUID, to colour: Int) {
-        guard Spaces.colours.indices.contains(colour), let at = list.firstIndex(where: { $0.id == id }) else { return }
+        guard Container.colours.indices.contains(colour), let at = list.firstIndex(where: { $0.id == id }) else { return }
         list[at].colour = colour
         write()
     }
@@ -157,6 +165,23 @@ final class Containers: ObservableObject {
         list.removeAll { $0.id == id }
         write()
         Spaces.eraseStore(store, id: id)
+    }
+
+    /// fork: a container goes once its last tab does, in every window and
+    /// parked space, so the list holds only what's in use. Deferred a turn:
+    /// close() runs inside delete()'s own closeContainer.
+    /// ponytail: profiles with no open window aren't checked; their tabs
+    /// come back with no container.
+    func dropIfUnused(_ id: UUID?, from caller: Browser) {
+        guard let id else { return }
+        DispatchQueue.main.async {
+            guard self.list.contains(where: { $0.id == id }) else { return }
+            let used = (Browsers.all + [caller]).contains { browser in
+                browser.tabs.contains { $0.containerID == id }
+                    || browser.parked.values.contains { $0.tabs.contains { $0.containerID == id } }
+            }
+            if !used { self.delete(id) }
+        }
     }
 
     // MARK: - file
@@ -186,6 +211,8 @@ extension Browser {
         guard !tab.shy, !tab.bench else { return }
         tab.firstLoadContainer = nil
         guard tab.containerID != Containers.known(id) else { return }
+        let left = tab.containerID  // fork:
+        defer { Containers.shared.dropIfUnused(left, from: self) }
         tab.objectWillChange.send()
         tab.recontain(Containers.known(id), space: spaceID)
         objectWillChange.send()

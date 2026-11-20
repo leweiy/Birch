@@ -210,8 +210,8 @@ struct ContainerList: View {
                 HStack(spacing: 6) {
                     Picker("Colour", selection: Binding(get: { container.colour },
                                                         set: { containers.recolour(container.id, to: $0) })) {
-                        ForEach(Spaces.colourNames.indices, id: \.self) { index in
-                            Text(Spaces.colourNames[index]).tag(index)
+                        ForEach(Container.colourNames.indices, id: \.self) { index in
+                            Text(Container.colourNames[index]).tag(index)
                         }
                     }
                     .labelsHidden()

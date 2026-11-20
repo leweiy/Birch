@@ -1037,9 +1037,10 @@ struct SideBar: View {
             }
         }
         // With icons only, the group's tiles held by a thin bracket in the
-        // margin, rather than set in under a name.
+        // margin, rather than set in under a name. fork: rows get one too,
+        // in their indent, so two open groups read apart.
         .overlay(alignment: .leading) {
-            if icons && !members.isEmpty { IconGroupBracket(folded: group.collapsed).offset(x: -6) }
+            if !members.isEmpty { IconGroupBracket(folded: group.collapsed).offset(x: icons ? -6 : 5) }
         }
     }
 
