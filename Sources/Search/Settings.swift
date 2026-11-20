@@ -471,7 +471,7 @@ struct SettingsPanel: View {
         switch item.page {
         case .general: generalControl(item.id)
         case .appearance: appearanceControl(item.id)
-        case .tabs: tabsControl(item.id)
+        case .tabs, .containers: tabsControl(item.id)  // fork: containers
         case .browsing: browsingControl(item.id)
         case .spaces: spacesControl(item.id)
         case .passwords, .privacy: keptControl(item.id)
