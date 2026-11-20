@@ -288,7 +288,7 @@ enum SettingsIndex {
               more: "Checked in every window and space when a tab closes or moves to another container. A container made here stays until a tab of its has closed.",
               keys: ["containers.autoDelete"], words: ["delete", "clean up", "empty", "auto"]),
         .init(id: "groups.newTabJoins", group: "containergroups", icon: "plus.square.on.square",
-              title: "New tabs open in the current group", detail: "⌘T from a tab in a group adds the new tab to that group",
+              title: "New tabs open in the current group", detail: "⌘T from a grouped tab adds the new tab to its group; the + button never does",
               keys: ["groups.newTabJoins"], words: ["group", "new tab", "cmd t"]),
         .init(id: "groups.line", group: "containergroups", icon: "line.3.horizontal.decrease",
               title: "Line beside open groups", detail: "A thin line down an open group's tabs in the sidebar",

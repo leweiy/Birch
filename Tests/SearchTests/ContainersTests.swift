@@ -198,6 +198,18 @@ final class ContainersTests: XCTestCase {
         XCTAssertNotEqual(browser.activeID, tab.id)
     }
 
+    func testPlusButtonOpensOutsideTheGroup() {
+        let grouped = browser.prefs.usesTabGroups
+        defer { browser.prefs.usesTabGroups = grouped }
+        browser.prefs.usesTabGroups = true
+        let tab = front(in: nil)
+        _ = browser.addTabGroup(containing: tab)
+        browser.select(tab)
+        browser.newTab(container: nil, loose: true)
+        XCTAssertNotEqual(browser.activeID, tab.id)
+        XCTAssertNil(browser.active.flatMap { browser.group(of: $0) }, "the + button's tab is in no group")
+    }
+
     func testTogglesTurnOffAutoDeleteAndGroupJoining() async {
         let prefs = browser.prefs
         let saved = (prefs.deletesEmptyContainers, prefs.newTabJoinsGroup, prefs.usesTabGroups)

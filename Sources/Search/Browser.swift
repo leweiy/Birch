@@ -4349,17 +4349,21 @@ final class Browser: NSObject, ObservableObject {
     /// show in — it is an ordinary new tab. From a private tab the field
     /// still comes up for one to be asked about: a private new tab never
     /// asks.
-    func launch() {
+    /// `loose`: fork: the + buttons, whose tab is in no group even from a
+    /// grouped tab; ⌘T follows Settings › Containers › New tabs open in the
+    /// current group.
+    func launch(loose: Bool = false) {
+        launchLoose = loose  // fork:
         // Again while it is up: put away, as the key that raised it, the way
         // Spotlight's does. What was typed waits for the next ⌘T (see
         // dismiss()). It used to stay up with what was typed cleared.
         if launching { putAway(); return }
         guard prefs.floatingNewTab, let tab = active, !tab.isBlank, !peekInFront else {
-            newTab()
+            newTab(container: nil, loose: loose)  // fork:
             return
         }
         if #available(macOS 15.4, *), Extensions.shared.newTabPage != nil || (!tab.shy && Extensions.shared.newTabUnaskedAsker != nil) {
-            newTab()
+            newTab(container: nil, loose: loose)  // fork:
             return
         }
         // From ⌘K or ⌘L the words already typed come along, only where they
@@ -4377,6 +4381,12 @@ final class Browser: NSObject, ObservableObject {
         typed = words
         focusRequest += 1
     }
+
+    /// fork: the floating field was raised by a + button (see launch).
+    private var launchLoose = false
+    /// fork: the floating field's tab stays out of the group unless ⌘T
+    /// raised it with New tabs open in the current group on.
+    private var launchJoinsGroup: Bool { launching && !launchLoose && prefs.newTabJoinsGroup }
 
     /// What was typed into ⌘T's field when it was put away without opening
     /// anything: Escape, a click outside, ⌘W or ⌘T again.
@@ -4420,10 +4430,10 @@ final class Browser: NSObject, ObservableObject {
 
     /// `container`: fork: the one ⌘E's picker chose (nil inside: none),
     /// rather than the active tab's.
-    func newTab(container picked: UUID??, from source: Tab? = nil) {
+    func newTab(container picked: UUID??, from source: Tab? = nil, loose: Bool = false) {  // fork: loose
         let opener = source ?? active  // fork:
         if websitePopup {
-            tabDestination.newTab(container: picked, from: opener)  // fork:
+            tabDestination.newTab(container: picked, from: opener, loose: loose)  // fork:
             return
         }
         // On a private tab, a new one is private too: ⌘T from a page that
@@ -4436,7 +4446,7 @@ final class Browser: NSObject, ObservableObject {
         let container = picked ?? nil  // fork:
         let candidate = picked == nil ? opener?.containerID ?? opener?.firstLoadContainer : nil  // fork:
         // fork: ⌘T from a tab in a group opens in that group.
-        let group = prefs.usesTabGroups && prefs.newTabJoinsGroup ? opener.flatMap { self.group(of: $0) } : nil
+        let group = prefs.usesTabGroups && prefs.newTabJoinsGroup && !loose ? opener.flatMap { self.group(of: $0) } : nil
         // An extension's new tab page, if one asked and you said yes. One
         // added since that also asks is still asked, over the page it would
         // take the place of: which one has new tabs stays yours to say.
@@ -7429,7 +7439,7 @@ final class Browser: NSObject, ObservableObject {
         picked = nil
         if launching {
             // The floating new tab, as Return: a tab of its own.
-            open(url, foreground: true, from: active, loose: true)
+            open(url, foreground: true, from: active, loose: !launchJoinsGroup)  // fork:
         } else {
             (active ?? tabs.first)?.go(to: url)
         }
@@ -7512,7 +7522,7 @@ final class Browser: NSObject, ObservableObject {
             // The floating new tab: what was typed gets a tab of its own, and
             // the page the field was raised over stays as it was. The same for
             // ⌘K, whose field looks no different.
-            open(url, foreground: true, from: active, loose: true)
+            open(url, foreground: true, from: active, loose: !launchJoinsGroup)  // fork:
         } else if aside {
             // Opened behind the page by hand, as a ⌘-clicked link is: it may
             // wait to load (Settings › Tabs › Load background tabs…).

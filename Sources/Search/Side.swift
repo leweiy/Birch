@@ -1197,13 +1197,13 @@ struct SideBar: View {
     @ViewBuilder
     private var newTab: some View {
         if icons {
-            Quiet(icon: "plus", title: "", height: rowHeight, size: prefs.sideTitle, centred: true) { browser.launch() }
+            Quiet(icon: "plus", title: "", height: rowHeight, size: prefs.sideTitle, centred: true) { browser.launch(loose: true) }  // fork: always ungrouped
                 .help("New Tab   ⌘T")
                 // The column's menu on a right-click, as round it.
                 .overlay { RightClick(menu: columnMenu) }
                 .padding(.top, SideBar.gap)
         } else {
-            Quiet(icon: "plus", title: "New tab", height: rowHeight, size: prefs.sideTitle) { browser.launch() }
+            Quiet(icon: "plus", title: "New tab", height: rowHeight, size: prefs.sideTitle) { browser.launch(loose: true) }  // fork: always ungrouped
                 .overlay { RightClick(menu: columnMenu) }
                 .padding(.top, SideBar.gap)
         }

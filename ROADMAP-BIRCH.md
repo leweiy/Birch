@@ -23,7 +23,8 @@ colours; spaces keep upstream's palette.
 ### ⌘T in a group stays in it
 
 A new tab opened from a tab in a group joins that group, and an empty tab
-already in that group is reused. Open groups in the column have a thin line
+already in that group is reused. The + button always opens a tab in no
+group, so there's a way out when every tab is grouped. Open groups in the column have a thin line
 down their tabs' indent, so two open groups read apart.
 
 ### ⌘E: New Tab in Container…
