@@ -4436,7 +4436,7 @@ final class Browser: NSObject, ObservableObject {
         let container = picked ?? nil  // fork:
         let candidate = picked == nil ? opener?.containerID ?? opener?.firstLoadContainer : nil  // fork:
         // fork: ⌘T from a tab in a group opens in that group.
-        let group = prefs.usesTabGroups ? opener.flatMap { self.group(of: $0) } : nil
+        let group = prefs.usesTabGroups && prefs.newTabJoinsGroup ? opener.flatMap { self.group(of: $0) } : nil
         // An extension's new tab page, if one asked and you said yes. One
         // added since that also asks is still asked, over the page it would
         // take the place of: which one has new tabs stays yours to say.

@@ -6,6 +6,13 @@ upstream merges stay clean.
 
 ## Done
 
+### Settings › Containers
+
+A page of its own: the containers and their allow list, plus switches for
+the behaviours below that still need trying out (each on by default):
+Delete a container when its last tab closes, New tabs open in the current
+group, and Line beside open groups.
+
 ### Containers clean up after themselves
 
 A container is deleted, store and sign-ins with it, when its last tab closes
@@ -36,7 +43,7 @@ that command, so nothing moved. ⌘T checks the destination before inheriting th
 
 ### Only allowed sites inherit a container
 
-Settings › Tabs › Containers has one shared allow list. Add a domain or a
+Settings › Containers has one shared allow list. Add a domain or a
 URL; its subdomains count too. An empty list means nothing inherits.
 
 Links, previews, and Duplicate check the destination. A blank tab or split

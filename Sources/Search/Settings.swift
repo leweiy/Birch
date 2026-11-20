@@ -40,13 +40,14 @@ struct SettingsPanel: View {
     @MainActor static var arcBefore: Preferences.ArcSetup?
 
     enum Page: String, CaseIterable, Identifiable {
-        case general, appearance, tabs, browsing, spaces, passwords, privacy, ai, extensions, keyboard, about
+        case general, appearance, tabs, containers, browsing, spaces, passwords, privacy, ai, extensions, keyboard, about
         var id: String { rawValue }
         var title: String {
             switch self {
             case .general: return "General"
             case .appearance: return "Appearance"
             case .tabs: return "Tabs"
+            case .containers: return "Containers"  // fork:
             case .browsing: return "Browsing"
             case .spaces: return "Spaces & Pins"
             case .passwords: return "Passwords"
@@ -62,6 +63,7 @@ struct SettingsPanel: View {
             case .general: return "gearshape"
             case .appearance: return "paintbrush"
             case .tabs: return "square.on.square"
+            case .containers: return "square.stack.3d.up"  // fork:
             case .browsing: return "globe"
             case .spaces: return "square.stack"
             case .passwords: return "key"
@@ -84,7 +86,7 @@ struct SettingsPanel: View {
         }
         /// The rail's three blocks: the browser, your data and tools, About.
         static var blocks: [[Page]] {
-            [[.general, .appearance, .tabs, .browsing, .spaces],
+            [[.general, .appearance, .tabs, .containers, .browsing, .spaces],  // fork: containers
              [.passwords, .privacy] + (AI.shipped ? [.ai] : []) + [.extensions, .keyboard],
              [.about]]
         }
@@ -612,6 +614,9 @@ struct SettingsPanel: View {
         case "tabs.switcherLeavesOutPins": Switch(on: $prefs.switcherLeavesOutPins)
         case "tabs.frontBeside": Switch(on: $prefs.frontLinksBeside)
         case "tabs.mirror": Switch(on: $prefs.mirrorsTabs)
+        case "containers.autoDelete": Switch(on: $prefs.deletesEmptyContainers)  // fork:
+        case "groups.newTabJoins": Switch(on: $prefs.newTabJoinsGroup)  // fork:
+        case "groups.line": Switch(on: $prefs.groupLine)  // fork:
         case "tabs.containers": Pill("New Container…") { ContainerMenu.askNew() }  // fork:
         case "tabs.lazy": Switch(on: $prefs.lazyTabs)
         case "tabs.popupWindows": Switch(on: $prefs.popupWindows)

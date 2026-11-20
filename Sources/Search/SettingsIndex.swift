@@ -71,7 +71,8 @@ enum SettingsIndex {
         .init(id: "memory", page: .tabs, title: "Memory", icon: "moon.zzz"),
         .init(id: "tabbar", page: .tabs, title: "In the tab bar", icon: "number"),
         .init(id: "tabwindows", page: .tabs, title: "Windows", icon: "macwindow.on.rectangle"),
-        .init(id: "containers", page: .tabs, title: "Containers", icon: "square.stack.3d.up"),  // fork:
+        .init(id: "containers", page: .containers, title: "Containers", icon: "square.stack.3d.up"),  // fork:
+        .init(id: "containergroups", page: .containers, title: "Tab groups", icon: "folder"),  // fork:
 
         .init(id: "search", page: .browsing, title: "Searching", icon: "magnifyingglass"),
         .init(id: "links", page: .browsing, title: "Links", icon: "link"),
@@ -282,6 +283,16 @@ enum SettingsIndex {
               title: "Containers", detail: "Tabs with their own sign-ins, side by side in the same space",
               more: "Put a tab in a container from its menu or ⌘E. New tabs inherit it only for sites on the list below. Sign-in popups keep their opener’s container. Passwords, history and extensions are shared.",
               words: ["container", "containers", "client", "sign in", "cookies", "isolate"]),
+        .init(id: "containers.autoDelete", group: "containers", icon: "trash",
+              title: "Delete a container when its last tab closes", detail: "Keeps the list short; its sign-ins go with it",
+              more: "Checked in every window and space when a tab closes or moves to another container. A container made here stays until a tab of its has closed.",
+              keys: ["containers.autoDelete"], words: ["delete", "clean up", "empty", "auto"]),
+        .init(id: "groups.newTabJoins", group: "containergroups", icon: "plus.square.on.square",
+              title: "New tabs open in the current group", detail: "⌘T from a tab in a group adds the new tab to that group",
+              keys: ["groups.newTabJoins"], words: ["group", "new tab", "cmd t"]),
+        .init(id: "groups.line", group: "containergroups", icon: "line.3.horizontal.decrease",
+              title: "Line beside open groups", detail: "A thin line down an open group's tabs in the sidebar",
+              keys: ["groups.line"], words: ["group", "line", "bracket", "indent"]),
 
         // Browsing
         .init(id: "search.engine", group: "search", icon: "magnifyingglass",
@@ -618,6 +629,8 @@ enum SettingsIndex {
         case "toolbar.left", "tabs.compact": return !prefs.sidebar
         case "profiles.oneWindow": return Profiles.shared.several
         case "spaces.links": return prefs.usesSpaces
+        case "groups.newTabJoins": return prefs.usesTabGroups  // fork:
+        case "groups.line": return prefs.usesTabGroups && prefs.sidebar  // fork:
         case "tabs.frontBeside": return prefs.newTabPlace == .next
         case "newtab.recent": return prefs.floatingNewTab
         case "links.little.tabs": return prefs.littleLinks

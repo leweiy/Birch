@@ -1040,7 +1040,7 @@ struct SideBar: View {
         // margin, rather than set in under a name. fork: rows get one too,
         // in their indent, so two open groups read apart.
         .overlay(alignment: .leading) {
-            if !members.isEmpty { IconGroupBracket(folded: group.collapsed).offset(x: icons ? -6 : 5) }
+            if !members.isEmpty, icons || prefs.groupLine { IconGroupBracket(folded: group.collapsed).offset(x: icons ? -6 : 5) }  // fork: groupLine
         }
     }
 

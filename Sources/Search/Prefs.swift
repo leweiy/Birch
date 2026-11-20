@@ -389,6 +389,19 @@ final class Preferences: ObservableObject {
     @Published var mirrorsTabs: Bool {
         didSet { store.set(mirrorsTabs, forKey: "tabs.mirror") }
     }
+    // fork: Settings › Containers. Each on unless turned off.
+    /// A container goes once its last tab does (Containers.dropIfUnused).
+    @Published var deletesEmptyContainers: Bool {
+        didSet { store.set(deletesEmptyContainers, forKey: "containers.autoDelete") }
+    }
+    /// ⌘T from a tab in a group opens in that group (Browser.newTab).
+    @Published var newTabJoinsGroup: Bool {
+        didSet { store.set(newTabJoinsGroup, forKey: "groups.newTabJoins") }
+    }
+    /// A thin line down an open group's rows in the column (Side.groupRows).
+    @Published var groupLine: Bool {
+        didSet { store.set(groupLine, forKey: "groups.line") }
+    }
     /// Each launch starts with a fresh window: the pins stay, last time's
     /// other tabs don't come back (see Session.startFresh). Off unless
     /// asked for (#406).
@@ -1038,6 +1051,9 @@ final class Preferences: ObservableObject {
         switcherLeavesOutPins = store.bool(forKey: "tabs.switcherLeavesOutPins")
         frontLinksBeside = store.bool(forKey: "tabs.frontBeside")
         mirrorsTabs = store.bool(forKey: "tabs.mirror")
+        deletesEmptyContainers = store.object(forKey: "containers.autoDelete") as? Bool ?? true  // fork:
+        newTabJoinsGroup = store.object(forKey: "groups.newTabJoins") as? Bool ?? true  // fork:
+        groupLine = store.object(forKey: "groups.line") as? Bool ?? true  // fork:
         newTabPlace = store.string(forKey: "tabs.newPlace").flatMap(NewTabPlace.init(rawValue:)) ?? .next
         startsFresh = store.bool(forKey: Preferences.freshKey)
         confirmsQuit = store.bool(forKey: Preferences.confirmQuitKey)

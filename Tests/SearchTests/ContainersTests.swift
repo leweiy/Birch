@@ -198,6 +198,29 @@ final class ContainersTests: XCTestCase {
         XCTAssertNotEqual(browser.activeID, tab.id)
     }
 
+    func testTogglesTurnOffAutoDeleteAndGroupJoining() async {
+        let prefs = browser.prefs
+        let saved = (prefs.deletesEmptyContainers, prefs.newTabJoinsGroup, prefs.usesTabGroups)
+        defer { (prefs.deletesEmptyContainers, prefs.newTabJoinsGroup, prefs.usesTabGroups) = saved }
+        prefs.deletesEmptyContainers = false
+        prefs.newTabJoinsGroup = false
+        prefs.usesTabGroups = true
+
+        let tab = front(in: client.id)
+        _ = front(in: nil)
+        browser.close(tab)
+        let settled = expectation(description: "settled")
+        DispatchQueue.main.async { settled.fulfill() }
+        await fulfillment(of: [settled])
+        XCTAssertNotNil(Containers.known(client.id), "kept with auto-delete off")
+
+        let grouped = front(in: nil)
+        _ = browser.addTabGroup(containing: grouped)
+        browser.select(grouped)
+        browser.newTab()
+        XCTAssertNil(browser.active.flatMap { browser.group(of: $0) }, "⌘T stays out of the group when off")
+    }
+
     func testWhiteAndYellowAreContainerColours() {
         XCTAssertEqual(Array(Container.colourNames.suffix(2)), ["White", "Yellow"])
         XCTAssertEqual(Container.colours.count, Container.colourNames.count)

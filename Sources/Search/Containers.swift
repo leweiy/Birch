@@ -173,7 +173,7 @@ final class Containers: ObservableObject {
     /// ponytail: profiles with no open window aren't checked; their tabs
     /// come back with no container.
     func dropIfUnused(_ id: UUID?, from caller: Browser) {
-        guard let id else { return }
+        guard let id, caller.prefs.deletesEmptyContainers else { return }
         DispatchQueue.main.async {
             guard self.list.contains(where: { $0.id == id }) else { return }
             let used = (Browsers.all + [caller]).contains { browser in
