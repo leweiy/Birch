@@ -242,6 +242,10 @@ struct PeekPanel: View {
 
     var body: some View {
         GeometryReader { geo in
+            // Margins in whole points, so the page lands on whole pixels: at
+            // 82% × 86% centred it fell between two and its text came out soft.
+            let edgeX = browser.peekFill ? 0 : (geo.size.width * 0.09).rounded()
+            let edgeY = browser.peekFill ? 0 : (geo.size.height * 0.07).rounded()
             ZStack {
                 HStack(alignment: .top, spacing: 10) {
                     // Solid underneath, as the page in the window is (see
@@ -272,7 +276,7 @@ struct PeekPanel: View {
                         }
                     } }
                 }
-                .frame(width: geo.size.width * (browser.peekFill ? 1 : 0.82), height: geo.size.height * (browser.peekFill ? 1 : 0.86))
+                .frame(width: geo.size.width - 2 * edgeX, height: geo.size.height - 2 * edgeY)
                 .offset(x: browser.peekFill ? 0 : 21)
                 .scaleEffect(browser.peekFill ? 1 : 1 + 0.04 * browser.peekPinch)
             }
