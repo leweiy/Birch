@@ -96,6 +96,8 @@ struct ExtensionsPage: View {
                         Pill("Choose…") { extensions.installFolder() }
                     }
                 }
+
+                FromSafariApps(extensions: extensions)
             }
         }
 
@@ -103,6 +105,54 @@ struct ExtensionsPage: View {
             guard Crx.id(in: link) != nil else { return }
             extensions.install(from: link)
             link = ""
+        }
+    }
+
+    /// Safari web extensions inside the apps on this Mac (SafariApps), off
+    /// unless you turn it on: only then are the Applications folders looked
+    /// through.
+    @available(macOS 15.4, *)
+    private struct FromSafariApps: View {
+        @ObservedObject var extensions: Extensions
+        @State private var on = SafariApps.on
+        @State private var found: [SafariApps.Found] = []
+
+        var body: some View {
+            Card {
+                VStack(spacing: 0) {
+                    Line("From Safari apps", "Safari extensions that came inside apps in Applications, added as unpacked extensions. Only their JavaScript runs: the app's own part doesn't, so anything that needs it (native messaging, content blockers) won't work.") {
+                        Switch(on: $on)
+                    }
+                    if on {
+                        if found.isEmpty {
+                            Rule()
+                            Nothing("No Safari extensions in your apps.")
+                        }
+                        ForEach(found, id: \.id) { item in
+                            Rule()
+                            Line(item.name, "In \(item.app)") {
+                                if extensions.installed.contains(where: { $0.id == item.id }) {
+                                    Text("Added").font(.system(size: 12)).foregroundStyle(Palette.muted)
+                                } else {
+                                    Pill("Add") { SafariApps.add(item, to: extensions) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .onAppear { if on { look() } }
+            .onChange(of: on) { _, now in
+                Store.settings.set(now, forKey: SafariApps.key)
+                if now { look() } else { found = [] }
+            }
+        }
+
+        private func look() {
+            Task.detached(priority: .userInitiated) {
+                let all = SafariApps.scan()
+                await MainActor.run { found = all }
+            }
         }
     }
 
@@ -157,6 +207,25 @@ struct ExtensionsPage: View {
                             .foregroundStyle(Palette.muted)
                             .lineLimit(1)
                             .help(item.source ?? "")
+                        // Switched on and not running: said as such, with
+                        // WebKit's reason, not a row like any other (#1208).
+                        if item.enabled, context == nil, let reason = extensions.notStarted[item.id] {
+                            Text("Couldn’t start: \(reason)")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Palette.unsafe)
+                                .lineLimit(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        // Running, but without what it is for (#1208).
+                        if let limit = context.flatMap({ Extensions.cantDo($0.webExtension.manifest) }) {
+                            Text(limit)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Palette.unsafe)
+                                .lineLimit(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
                     }
                     Spacer(minLength: 8)
                     if sites {
@@ -234,7 +303,7 @@ struct ExtensionsPage: View {
 
         private func detail(_ context: WKWebExtensionContext?) -> String {
             var parts = ["Version \(item.version)", item.fromStore ? "Chrome Web Store" : folder]
-            if item.enabled, context == nil { parts.append("couldn't start") }
+            if item.enabled, context == nil, extensions.notStarted[item.id] == nil { parts.append("couldn't start") }
             if extensions.newTabPageID == item.id {
                 parts.append("shows in new tabs")
             }
