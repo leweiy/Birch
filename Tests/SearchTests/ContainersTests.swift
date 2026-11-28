@@ -13,18 +13,8 @@ final class ContainersTests: XCTestCase {
     private var other: Container!
 
     override class func setUp() {
-        setenv("SEARCH_PROBE", "containers-\(getpid())", 1)
         super.setUp()
-    }
-
-    /// The test world's folder and settings go with it: its session files
-    /// would otherwise come back as tabs in the next class's browsers.
-    override class func tearDown() {
-        if let world = Store.world, world.hasPrefix("containers-") {
-            try? FileManager.default.removeItem(at: Store.folder)
-            UserDefaults.standard.removePersistentDomain(forName: Fork.bundleID + ".test.\(world)")
-        }
-        super.tearDown()
+        TestWorld.enter()  // fork: upstream's one world per run, gone after it
     }
 
     override func setUp() {
