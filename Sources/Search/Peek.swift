@@ -238,7 +238,9 @@ struct PeekPanel: View {
 
     /// Grown to the page it is about to become (Browser.peekFill), it wears
     /// the page's corners, so nothing changes when it becomes the tab.
-    private var corner: CGFloat { browser.peekFill ? (browser.asCards ? Metrics.cardRadius : 0) : 12 }
+    /// fork: square while it is a peek. Rounded, the clip over the page had
+    /// its text come out soft, plainly on a 1× display.
+    private var corner: CGFloat { browser.peekFill && browser.asCards ? Metrics.cardRadius : 0 }
 
     var body: some View {
         GeometryReader { geo in
