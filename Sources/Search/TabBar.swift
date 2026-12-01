@@ -2175,6 +2175,16 @@ struct TabMenu: View {
             browser.copyCleanLink()
         }
         .disabled(!tab.isWeb)
+        // fork: Upstream.swift
+        if Upstream.installed != nil {
+            Button("Send to Search") {
+                if let url = tab.address {
+                    Upstream.send(url)
+                    browser.announce("Sent to Search")
+                }
+            }
+            .disabled(!tab.isWeb || tab.shy)
+        }
         if browser.prefs.sitesInPanel {
             Button("Open in Side Panel") { browser.openInSidePanel(tab) }
                 .disabled(!tab.isWeb || tab.shy)

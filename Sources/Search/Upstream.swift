@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 // fork: Birch is Search 1.0.15 with containers, under a name of its own so it
 // never shares a data folder, settings, website data, keychain items or an
@@ -18,7 +18,25 @@ enum Fork {
 /// The upstream release this fork is based on. Kept in step with the UPSTREAM
 /// file at the repo root: merging upstream means bumping both together.
 enum Upstream {
-    nonisolated static let version = "1.0.15"
+    nonisolated static let version = "1.0.22"
+
+    /// The upstream app, when it is installed beside Birch.
+    nonisolated static let bundleID = "com.officecommun.search"
+
+    @MainActor static var installed: URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+    }
+
+    /// A tab's right-click › Send to Search: the page opens in Search behind
+    /// whatever is in front, so Search's Sync with iCloud carries it to the
+    /// iPhone app, which Birch can't reach (its CloudKit container is
+    /// Search's team's).
+    @MainActor static func send(_ url: URL) {
+        guard let app = installed else { return }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: config)
+    }
 
     /// What View Upstream Changelog opens.
     nonisolated static let changelog = URL(string: "https://searchbrowser.app/changelog")!
