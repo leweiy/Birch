@@ -123,7 +123,7 @@ enum Spaces {
     /// made on the spot if there is no list yet. The first space is the
     /// profile's home, not necessarily the leftmost one: it can be moved.
     static func read() -> [Space] {
-        let saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Space].self, from: $0) } ?? []
+        let saved = saved()
         guard !saved.isEmpty else { return [Space.first()] }
         var foundHome = false
         var spaces = saved.compactMap { space -> Space? in
@@ -152,11 +152,23 @@ enum Spaces {
     /// One profile's spaces in their saved order: what a window of that
     /// profile shows, and all it shows.
     static func read(profile: UUID) -> [Space] {
-        let saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Space].self, from: $0) } ?? []
+        let saved = saved()
         let mine = read().filter { $0.profileID == profile }
         guard !keepsOrder(in: saved) else { return mine }
         let home = home(of: profile, or: mine.first?.id)
         return mine.filter { $0.id == home } + mine.filter { $0.id != home }
+    }
+
+    /// spaces.json as it is. One that is there but doesn't read is not no
+    /// spaces (idea 1458): read as none, every space but the first was gone
+    /// from every window, the next write of the list made that so for
+    /// good, and sync carried it to every device. It is set aside and the
+    /// newest copy kept that reads (Backups) put back in its place.
+    private static func saved() -> [Space] {
+        guard let data = try? Data(contentsOf: file) else { return [] }
+        if let list = try? JSONDecoder().decode([Space].self, from: data) { return list }
+        let kept = Store.recover(file) { (try? JSONDecoder().decode([Space].self, from: $0)) != nil }
+        return kept.flatMap { try? JSONDecoder().decode([Space].self, from: $0) } ?? []
     }
 
     /// Whether a spaces.json carries the user's order. A move made now marks
@@ -185,7 +197,8 @@ enum Spaces {
     static func write(_ spaces: [Space]) {
         guard let data = try? JSONEncoder().encode(spaces) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
+        Backups.before(replacing: file, with: data.count)
+        if (try? data.write(to: file, options: .atomic)) != nil { Backups.wrote(file, data) }
         MainActor.assumeIsolated { known = Dictionary(spaces.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
         // Every window's list follows (see Browser.init).
         NotificationCenter.default.post(name: changed, object: spaces)
@@ -326,6 +339,8 @@ enum Spaces {
     /// it go: a space's own, or a profile's (see Profiles.delete).
     /// `store`: nil for one never opened this run, removed by its id alone.
     @MainActor static func eraseStore(_ store: WKWebsiteDataStore?, id: UUID) {
+        // Its saved session cookies, by id: the store may never have been opened.
+        SessionCookies.forget(identifier: id)
         if let store {
             guard store !== Store.websites else { return }
             Browsers.all.first?.forgetDownloads(of: store)
@@ -429,7 +444,7 @@ extension Browser {
     /// profile shown. None with spaces off, and while a new one is being
     /// made, as the dot has.
     var wash: SpaceLook? {
-        prefs.usesSpaces && !makingSpace ? washSpace.look : nil
+        showsSpaces && !makingSpace ? washSpace.look : nil
     }
 
     /// How strongly the wash is drawn: the space on screen's strength.
@@ -461,7 +476,7 @@ extension Browser {
     func switchSpace(to id: UUID) {
         // Here now, or somewhere else after all: the wash goes by spaceID again.
         if spaceHeading != nil { spaceHeading = nil }
-        guard prefs.usesSpaces else { return }
+        guard showsSpaces else { return }
         if merges, !spaces.contains(where: { $0.id == id }), Spaces.known[id] != nil {
             Browsers.join(space: id, from: self)
             return
@@ -470,7 +485,8 @@ extension Browser {
     }
 
     func enter(_ id: UUID) {
-        guard let to = spaces.firstIndex(where: { $0.id == id }) else { return }
+        // The private window has no spaces to go to (see showsSpaces).
+        guard !privateWindow, let to = spaces.firstIndex(where: { $0.id == id }) else { return }
         // Which way the icon at the foot turns over: the way the spaces lie.
         // The card for a new space lies past the last one.
         let here = makingSpace ? spaces.count : (spaces.firstIndex { $0.id == spaceID } ?? 0)
@@ -633,7 +649,7 @@ extension Browser {
     /// profile's with profiles in one window. Stops at the ends, as the
     /// swipe does (idea 761).
     func stepSpace(_ step: Int) {
-        guard prefs.usesSpaces else { return }
+        guard showsSpaces else { return }
         let list = everySpace
         let shown = spaceComing ?? spaceID
         guard let here = list.firstIndex(where: { $0.id == shown }) else { return }
@@ -648,7 +664,7 @@ extension Browser {
     /// frames are never drawn, so the bench's), the space at once.
     func goToSpace(_ id: UUID) {
         let shown = spaceComing ?? spaceID
-        guard prefs.usesSpaces, id != shown, !makingSpace, !Motion.reduced,
+        guard showsSpaces, id != shown, !makingSpace, !Motion.reduced,
               let to = spaces.firstIndex(where: { $0.id == id }),
               let here = spaces.firstIndex(where: { $0.id == shown }),
               !NSApp.isHidden || SpaceSwipe.glidesHidden
@@ -809,7 +825,9 @@ extension Browser {
     /// the profile can go, its home included, as in Arc: the next one in
     /// the order becomes the home, signed in where it was. A space signed
     /// in with the others has no store of its own, so nothing is erased.
-    func deleteSpace(_ id: UUID) {
+    /// `bySync`: deleted on another device (Sync, ICloudSync), not by you
+    /// here; its tabs are kept longer (Backups.Going).
+    func deleteSpace(_ id: UUID, bySync: Bool = false) {
         guard canDeleteSpace(id) else { return }
         // Asked before the list changes: whether its store is its own or
         // the profile's, which stays.
@@ -831,7 +849,7 @@ extension Browser {
         if id == Space.firstID {
             Session.write(now: true, space: id, Session.Shape(tabs: [], active: 0))
         } else {
-            Session.erase(space: id)
+            Session.erase(space: id, bySync ? .bySync : .byYou)
         }
         // Gone from the other windows too: their rows there, and the space
         // itself if one was showing it (the list's change moves it).
@@ -1018,13 +1036,19 @@ struct SpaceButtons: View {
         prefs.showsSpaceButtons ? spaces.count : 0
     }
 
+    /// The buttons a window draws: none in the private window.
+    @MainActor static func count(for browser: Browser) -> Int {
+        browser.privateWindow ? 0 : count(browser.prefs, browser.spaces)
+    }
+
     var body: some View {
-        if SpaceButtons.count(browser.prefs, browser.spaces) > 0 {
+        if SpaceButtons.count(for: browser) > 0 {
             let layout = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+            let numbers = browser.spaceShortcutNumbers
             layout {
                 ForEach(Array(browser.spaces.enumerated()), id: \.element.id) { index, space in
                     SpaceButton(browser: browser, space: space, index: index, current: space.id == (browser.spaceHeading ?? browser.spaceID),
-                                squeezes: squeezes)
+                                squeezes: squeezes, number: numbers[space.id])
                 }
             }
         }
@@ -1038,29 +1062,37 @@ private struct SpaceButton: View {
     let index: Int
     let current: Bool
     var squeezes = false
+    /// Its ⌃ number, while the spaces' key is held (idea 1451).
+    var number: Int? = nil
     @State private var hovering = false
 
     var body: some View {
         Button {
             if current { SpaceMenu.show(for: browser) } else { browser.goToSpace(space.id) }
         } label: {
-            Image(systemName: space.symbol)
-                .font(.system(size: 11, weight: .medium))
-                // Its colour only while it's the one on screen: the others
-                // all grey alike, coloured or not, so a coloured space's
-                // button didn't read as the one you're in.
-                // Hovered and at rest as the doors beside it are (Door, idea 1034).
-                .foregroundStyle(current ? (space.tint ?? Palette.ink) : hovering ? Palette.ink.opacity(0.7) : greys.muted)
-                .opacity(current || hovering ? 1 : 0.75)
-                .frame(minWidth: squeezes ? 20 : 26, idealWidth: 26, maxWidth: 26, minHeight: 26, maxHeight: 26)
-                .background(
-                    // The one on screen on a wash, of its colour if it has one.
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(current
-                              ? (space.tint.map { $0.opacity(0.18) } ?? greys.wash)
-                              : (hovering ? greys.hover : .clear))
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            ZStack {
+                if let number {
+                    TabShortcutNumber(number: number, space: true)
+                } else {
+                    Image(systemName: space.symbol)
+                        .font(.system(size: 11, weight: .medium))
+                }
+            }
+            // Its colour only while it's the one on screen: the others
+            // all grey alike, coloured or not, so a coloured space's
+            // button didn't read as the one you're in.
+            // Hovered and at rest as the doors beside it are (Door, idea 1034).
+            .foregroundStyle(current ? (space.tint ?? Palette.ink) : hovering ? Palette.ink.opacity(0.7) : greys.muted)
+            .opacity(current || hovering ? 1 : 0.75)
+            .frame(minWidth: squeezes ? 20 : 26, idealWidth: 26, maxWidth: 26, minHeight: 26, maxHeight: 26)
+            .background(
+                // The one on screen on a wash, of its colour if it has one.
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(current
+                          ? (space.tint.map { $0.opacity(0.18) } ?? greys.wash)
+                          : (hovering ? greys.hover : .clear))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -1155,7 +1187,10 @@ enum SpaceMenu {
         let icons = NSMenu()
         for (symbol, name) in zip(Spaces.icons, Spaces.iconNames) {
             let choice = item(name, checked: here.symbol == symbol) { browser.setSpaceIcon(here.id, to: symbol) }
-            choice.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
+            // A size up from the menu's own, to tell the symbols apart
+            // before picking one (#1849).
+            choice.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)?
+                .withSymbolConfiguration(.init(pointSize: 16, weight: .regular))
             icons.addItem(choice)
         }
         let icon = NSMenuItem(title: "Icon", action: nil, keyEquivalent: "")

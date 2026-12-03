@@ -421,7 +421,23 @@ enum PinFolders {
     static func load() {
         guard !loaded else { return }
         loaded = true
-        if let data = try? Data(contentsOf: file) { bySpace = decode(data) }
+        bySpace = read(file)
+    }
+
+    /// The folders a file holds, by space. One that isn't even an object at
+    /// the top (idea 1458), or one gone while copies of it are kept (idea
+    /// 1608, as pins.json does), is set aside and the newest copy that
+    /// reads brought back: never every folder taken for none, the pins left
+    /// flat, and an empty list written over it at the next change. A file
+    /// that never was has no copy, and is no folders.
+    static func read(_ file: URL) -> [UUID: [PinFolder]] {
+        let object = { (data: Data) in (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) != nil }
+        guard let data = try? Data(contentsOf: file) else {
+            guard !Backups.copies(of: file.lastPathComponent).isEmpty else { return [:] }
+            return Store.recover(file, reads: object).map(decode) ?? [:]
+        }
+        if !object(data) { return Store.recover(file, reads: object).map(decode) ?? [:] }
+        return decode(data)
     }
 
     /// A space's folders as they now are, kept and passed to the other

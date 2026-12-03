@@ -38,9 +38,14 @@ import IOKit
 // passwords, cookies and site data never sync.
 //
 // The folder sync (Sync.swift, "Sync Macs through a folder") is the other way
-// to do part of this. The two are never on together: each switch is off
-// limits while the other is on, so they can't take turns undoing each
-// other's changes.
+// to do part of this, and both can be on: such a Mac is the
+// bridge between Macs on another iCloud account, through the folder, and
+// the iPhone and the Macs on its own iCloud. Each takes the other's changes
+// as this Mac's own and passes them on. They can't take turns undoing each
+// other: both compare values, send only what differs from what they last
+// agreed, and stamp a change with when it happened here, so once this Mac
+// has a value both settle on it. Open tabs stay with iCloud: the folder
+// never carried them.
 //
 // CloudKit needs the iCloud entitlements, which need a provisioning profile
 // that carries the container. build.sh signs with them only when the
@@ -456,8 +461,21 @@ enum ICloudMerge {
 
     /// Joining: iCloud's pins, then each of ours not already there by id or
     /// by address.
+    /// A pin both have keeps the folder and the row it has here where
+    /// iCloud's says none (idea 1608): a copy written by a device that
+    /// doesn't know them, or one that had them flat, never takes a pin out
+    /// of its folder on a Mac joining.
     static func union(pins theirs: [PinDef], _ ours: [PinDef]) -> [PinDef] {
-        theirs + ours.filter { mine in !theirs.contains { $0.id == mine.id || $0.home == mine.home } }
+        let kept = theirs.map { def -> PinDef in
+            guard def.folder == nil || def.listed == nil,
+                  let mine = ours.first(where: { $0.id == def.id }) ?? ours.first(where: { $0.home == def.home })
+            else { return def }
+            var def = def
+            if def.listed == nil, mine.listed == true { def.listed = true }
+            if def.folder == nil, def.listed == true, let folder = mine.folder { def.folder = folder }
+            return def
+        }
+        return kept + ours.filter { mine in !theirs.contains { $0.id == mine.id || $0.home == mine.home } }
     }
 
     /// Joining: iCloud's bookmarks, then ours that aren't there by id or by
@@ -481,6 +499,13 @@ enum ICloudMerge {
     }
 
     /// Joining: iCloud's spaces, then ours it doesn't have.
+    /// Whether a spaces list takes away two or more of the spaces here
+    /// (the first never counts: it is never taken away).
+    static func dropsSeveral(theirs: [Space], before: [Space]) -> Bool {
+        let kept = Set(theirs.map(\.id))
+        return before.filter { !$0.isFirst && !kept.contains($0.id) }.count >= 2
+    }
+
     static func union(spaces theirs: [Space], _ ours: [Space]) -> [Space] {
         theirs + ours.filter { mine in !theirs.contains { $0.id == mine.id } }
     }
@@ -510,6 +535,25 @@ enum ICloudMerge {
     /// it is here, and a live folder's posts kept while its feed is the
     /// same. `joining`: ours iCloud doesn't have yet come after, so a Mac
     /// joining loses none of its own.
+    /// Whether another device's folders list takes every one of a space's
+    /// folders here, or two or more at once (idea 1608): far likelier a
+    /// Mac whose own list didn't read or hadn't come yet than folders
+    /// deleted one after another elsewhere. Taken, the pins here would be
+    /// left flat. Refused as an empty pins list is (#1764): ours stay and
+    /// go back up. One folder deleted elsewhere still carries.
+    static func dropsFolders(theirs: [PinFolder], mine: [PinFolder]) -> Bool {
+        let kept = Set(theirs.map(\.id))
+        let gone = mine.filter { !kept.contains($0.id) }.count
+        return gone > 0 && (theirs.isEmpty || gone >= 2)
+    }
+
+    /// Whether pins that came are rows (idea 1457): on a Mac whose pinned
+    /// rows were never switched either way, they show as rows, in their
+    /// folders, as on the Mac that sent them, rather than as squares.
+    static func bringsRows(_ defs: [PinDef]) -> Bool {
+        defs.contains { $0.listed == true }
+    }
+
     static func adopt(folders theirs: [PinFolder], local: [PinFolder], joining: Bool) -> [PinFolder] {
         var out = theirs.map { folder -> PinFolder in
             var folder = folder
@@ -535,7 +579,7 @@ enum ICloudMerge {
     /// and whether it has sign-ins of its own (fixed once it is made: a
     /// store can't change under its open tabs), kept from here; the first
     /// space never taken away.
-    static func adopt(spaces theirs: [Space], local: [Space]) -> [Space] {
+    static func adopt(spaces theirs: [Space], local: [Space], home: UUID = Spaces.home(of: Profile.personalID)) -> [Space] {
         var out = theirs.map { space -> Space in
             var space = forCloud(space)
             if let mine = local.first(where: { $0.id == space.id }) {
@@ -545,7 +589,7 @@ enum ICloudMerge {
             return space
         }
         // Unless it was deleted here, and Personal's home is another space.
-        if !out.contains(where: \.isFirst), Spaces.home(of: Profile.personalID) == Space.firstID {
+        if !out.contains(where: \.isFirst), home == Space.firstID {
             out.insert(local.first(where: \.isFirst) ?? Space.first(), at: 0)
         }
         return out
@@ -566,6 +610,33 @@ enum ICloudMerge {
             def.folder = mine.folder
             return def
         }
+    }
+
+    /// The space this Mac takes as Personal's home, if any (idea 1457).
+    /// With spaces off a Mac shows only its home, and each Mac keeps its
+    /// own: a Mac whose import replaced the first space (Browser.takeArc)
+    /// has an imported space for home, a new Mac the first space. Its pins
+    /// and pin folders came, but under a space this Mac never shows. So a
+    /// Mac still on the first space, with nothing of its own pinned there,
+    /// takes the first space of iCloud's `spaces` (the one the iPhone
+    /// shows, SYNC.md) when that one holds pins or folders here, and is
+    /// signed in as the first space is (the same store: no page reopens
+    /// signed out). `holds`: whether a space has pins or pin folders here.
+    ///
+    /// Not only iCloud's very first: the first in its order that holds
+    /// something here (1457, reopened). After Search's data is deleted from
+    /// iCloud and sync turned on again, the Mac that turns on first joins an
+    /// empty iCloud and its own empty first space goes up as `spaces`; the
+    /// Mac with the pins, joining after, adds its spaces behind that one. The
+    /// top of `spaces` is then this Mac's own empty home, and nothing moved.
+    /// A space with nothing pinned or foldered here is never what another
+    /// Mac shows, so it is passed over, as is one with sign-ins of its own.
+    static func home(here: UUID, cloud: [Space], local: [Space], holds: (UUID) -> Bool) -> UUID? {
+        guard here == Space.firstID, !holds(here) else { return nil }
+        return cloud.first { top in
+            guard top.id != here, let mine = local.first(where: { $0.id == top.id }) else { return false }
+            return mine.sharesSignIns == true && holds(top.id)
+        }?.id
     }
 
     @MainActor static func settings(_ prefs: Preferences) -> SharedSettings {
@@ -617,15 +688,28 @@ protocol ICloudLocal: AnyObject {
     /// switch, as the folders this Mac made itself do.
     func pinFolders(_ space: UUID) -> [PinFolder]
     func adopt(pinFolders: [PinFolder], space: UUID)
+    /// Pins came that are rows (ICloudMerge.bringsRows): pinned rows shown
+    /// here, unless they were ever switched here, either way.
+    func showRows()
     func bookmarks() -> [Bookmark]
     func adopt(bookmarks: [Bookmark])
     func settings() -> SharedSettings
     func adopt(settings: SharedSettings)
+    /// Whether spaces are on (Settings › Spaces): off, a window shows only
+    /// Personal's home.
+    var spacesOn: Bool { get }
+    /// Personal's home: the space a window shows with spaces off.
+    func home() -> UUID
+    /// Personal's home moved to `space`, one this Mac has: the windows
+    /// showing the old one go there with their open tabs, and the old one,
+    /// left with nothing, goes, as an import leaves it (ICloudMerge.home).
+    func take(home space: UUID)
 }
 
 extension ICloudLocal {
     /// None, for a stand-in that has no groups.
     func openGroups(for pages: [DeviceTabs.Page]) -> [DeviceTabs.Group]? { nil }
+    func showRows() {}
 }
 
 // MARK: - sync
@@ -795,7 +879,7 @@ final class ICloudSync: ObservableObject {
 
     /// At launch: carries on if it was on.
     func start() {
-        guard on, available, engine == nil, !Sync.shared.on else { return }
+        guard on, available, engine == nil else { return }
         if let saved = load() {
             ledger = saved.claimed(by: mac)
             if ledger != saved { save() }
@@ -807,7 +891,7 @@ final class ICloudSync: ObservableObject {
 
     /// The switch turned on: always as a device joining.
     func turnOn() {
-        guard available, !on, !Sync.shared.on else { return }
+        guard available, !on else { return }
         on = true
         defaults.set(true, forKey: ICloudSync.onKey)
         defaults.removeObject(forKey: ICloudSync.offKey)
@@ -822,9 +906,9 @@ final class ICloudSync: ObservableObject {
     /// build can reach iCloud; where it can't (a build not signed for it,
     /// a test run), the choice is kept and waits, with no engine and no
     /// error: Settings says why, as it does for the switch. A later build
-    /// that can starts it at launch (`start`). Never with the folder sync.
+    /// that can starts it at launch (`start`).
     func turnOnOrWait() {
-        guard !on, !Sync.shared.on else { return }
+        guard !on else { return }
         if available { turnOn(); return }
         on = true
         defaults.set(true, forKey: ICloudSync.onKey)
@@ -895,6 +979,7 @@ final class ICloudSync: ObservableObject {
                 if self.ticks % 10 == 0 { self.refresh() } else { self.publish() }
             }
         }
+        timer?.tolerance = 5 // Lets macOS batch this wakeup with others.
         // Joined before (a relaunch): what changed meanwhile, both ways.
         // Otherwise the first fetch, then the merge.
         detach { sync in
@@ -1068,6 +1153,7 @@ final class ICloudSync: ObservableObject {
     func publish() {
         guard engine != nil, ledger.joined else { return }
         catchUp()
+        settleHome()
         let now = Date()
         var due: [String] = []
         // The tabs, stamped only when the list itself changed: the stamp in
@@ -1105,6 +1191,20 @@ final class ICloudSync: ObservableObject {
         guard !due.isEmpty else { return }
         save()
         engine?.save(due)
+    }
+
+    /// With spaces off, the home the other devices show (idea 1457): see
+    /// ICloudMerge.home. Before anything goes up, so the spaces and pins
+    /// that go are the ones after it. Once: from then on the home here
+    /// isn't the first space.
+    private func settleHome() {
+        guard !local.spacesOn, let data = ledger.values["spaces"],
+              let cloud = ICloudMerge.decode([Space].self, data) else { return }
+        let local = self.local
+        guard let space = ICloudMerge.home(here: local.home(), cloud: cloud, local: local.spaces(),
+                                           holds: { !local.pins($0).isEmpty || !local.pinFolders($0).isEmpty })
+        else { return }
+        local.take(home: space)
     }
 
     /// The bookmarks, offered: one record while they fit, several past
@@ -1189,22 +1289,52 @@ final class ICloudSync: ObservableObject {
             guard local.spaces().contains(where: { $0.id == space }),
                   var defs = ICloudMerge.decode([PinDef].self, data) else { return }
             let mine = local.pins(space)
+            // An empty list over pins this Mac has (#1764): kept, and put
+            // back in iCloud over it (`refuseEmpty`).
+            if !joining, defs.isEmpty, !mine.isEmpty {
+                refuseEmpty([key: ICloudMerge.outgoing(mine, over: nil, shape: .pins)])
+                return
+            }
             defs = ICloudMerge.carryRows(defs, raw: came, local: mine)
             if joining { defs = ICloudMerge.union(pins: defs, mine) }
             // A pin keeps its folder's id even while that folder isn't
             // here yet (its record still to come, or never): it is drawn
             // at the top of the rows until the folder comes, then in it.
             if defs != mine { local.adopt(pins: defs, space: space) }
+            if ICloudMerge.bringsRows(defs) { local.showRows() }
         } else if key.hasPrefix("pinfolders."), let space = UUID(uuidString: String(key.dropFirst("pinfolders.".count))) {
             guard local.spaces().contains(where: { $0.id == space }),
                   let theirs = ICloudMerge.decode([PinFolder].self, data) else { return }
             let mine = local.pinFolders(space)
+            // Every folder here, or several at once, taken away by another
+            // device's list (idea 1608): kept, and put back in iCloud.
+            if !joining, ICloudMerge.dropsFolders(theirs: theirs, mine: mine) {
+                refuseEmpty([key: ICloudMerge.outgoing(mine.map(ICloudMerge.forCloud), over: nil, shape: .folders)])
+                return
+            }
             let folders = ICloudMerge.adopt(folders: theirs, local: mine, joining: joining)
             if folders != mine { local.adopt(pinFolders: folders, space: space) }
         } else if key == "spaces" {
             guard let theirs = ICloudMerge.decode([Space].self, data) else { return }
             let before = local.spaces()
-            let list = ICloudMerge.adopt(spaces: joining ? ICloudMerge.union(spaces: theirs, before) : theirs, local: before)
+            // No spaces at all is never a choice (there is always one): a
+            // list that didn't read on the device that wrote it.
+            if !joining, theirs.isEmpty, !before.isEmpty {
+                refuseEmpty(["spaces": ICloudMerge.outgoing(before.map(ICloudMerge.forCloud), over: nil, shape: .spaces)])
+                return
+            }
+            // Several of this Mac's spaces gone at once (idea 1458): a list
+            // written by a device that hadn't read its own — a new install,
+            // a spaces.json that didn't read — far likelier than spaces
+            // deleted one after another elsewhere while this Mac was away.
+            // Taken, each would be deleted here with its tabs, pins and
+            // folders. Refused as an empty list is: ours stay, and go back.
+            if !joining, ICloudMerge.dropsSeveral(theirs: theirs, before: before) {
+                refuseEmpty(["spaces": ICloudMerge.outgoing(before.map(ICloudMerge.forCloud), over: nil, shape: .spaces)])
+                return
+            }
+            let list = ICloudMerge.adopt(spaces: joining ? ICloudMerge.union(spaces: theirs, before) : theirs, local: before,
+                                         home: local.home())
             if list != before { local.adopt(spaces: list, removing: !joining) }
             // Folders and pins that came before their space did.
             for space in list where !before.contains(where: { $0.id == space.id }) {
@@ -1217,6 +1347,13 @@ final class ICloudSync: ObservableObject {
             guard let whole = ICloudMerge.joinBookmarks(ICloudMerge.bookmarksParts(in: ledger.values).map(\.data)),
                   var roots = ICloudMerge.decode([Bookmark].self, whole) else { return }
             let mine = local.bookmarks()
+            if !joining, roots.isEmpty, !mine.isEmpty {
+                let parts = ICloudMerge.outgoing(mine, over: nil, shape: .bookmarks).map { ICloudMerge.splitBookmarks($0) } ?? []
+                var keys: [String: Data?] = [:]
+                for (n, part) in parts.enumerated() { keys[ICloudMerge.bookmarksKey(n + 1)] = part }
+                refuseEmpty(keys)
+                return
+            }
             if joining { roots = ICloudMerge.union(bookmarks: roots, mine) }
             if roots != mine { local.adopt(bookmarks: roots) }
         } else if key == "settings" {
@@ -1225,6 +1362,30 @@ final class ICloudSync: ObservableObject {
                 local.adopt(settings: settings)
             }
         }
+    }
+
+    /// Another device's EMPTY list of pins, bookmarks or spaces over one
+    /// this Mac has (#1764): far likelier a list that didn't read, or a
+    /// device that hadn't loaded its own yet, than every one taken away at
+    /// once. Not taken: what is here stays, and goes up again stamped after
+    /// the empty one, so it wins on every device and the folder sync (a
+    /// bridge Mac, Sync.swift) never sees anything removed to pass on. As
+    /// SyncMerge does for a whole kind gone at once. The price: emptying a
+    /// list on purpose elsewhere (unpinning a space's last pins, deleting
+    /// every bookmark) doesn't carry here, and this Mac's come back there;
+    /// removing them here, or one by one elsewhere, does.
+    private func refuseEmpty(_ records: [String: Data?]) {
+        var due: [String] = []
+        for (key, data) in records.sorted(by: { $0.key < $1.key }) {
+            guard let data else { continue }
+            let after = (ledger.at[key] ?? .distantPast).addingTimeInterval(0.001)
+            ledger.values[key] = data
+            ledger.at[key] = max(Date(), after)
+            due.append(key)
+        }
+        guard !due.isEmpty else { return }
+        save()
+        engine?.save(due)
     }
 
     /// A record gone from iCloud.
@@ -1397,16 +1558,12 @@ final class ICloudSync: ObservableObject {
     }
 
     /// The line under the switch.
-    func summary(folderSyncOn: Bool, otherwise: String) -> String {
+    func summary(otherwise: String) -> String {
         guard available else {
             // A signed build in a test run is a build that could: it says so.
             return Store.testing && ICloudSync.entitled ? "Off in a test run" : "Needs a build of Search signed for iCloud"
         }
-        if folderSyncOn && !on { return "Turn off Sync Macs through a folder first" }
         guard on else { return offReason ?? otherwise }
-        // Both on (from before the switches kept them apart): `start`
-        // leaves iCloud off, and says so here rather than "Checking".
-        if folderSyncOn && engine == nil { return "Not syncing while Sync Macs through a folder is on. Turn that off" }
         switch account {
         case .unknown: return problem ?? "Checking iCloud…"
         case .signedOut, .offForSearch, .restricted, .needsAttention, .unreachable:
@@ -1510,11 +1667,11 @@ final class MacSide: ICloudLocal {
     private func remove(_ space: Space) {
         let profile = Profile.personalID
         if let window = Browsers.all.first(where: { $0.profileID == profile && !$0.isPopup && $0.spaces.contains { $0.id == space.id } }) {
-            window.deleteSpace(space.id)
+            window.deleteSpace(space.id, bySync: true)
             return
         }
         Spaces.write(Spaces.read(profile: profile).filter { $0.id != space.id }, profile: profile)
-        Session.erase(space: space.id)
+        Session.erase(space: space.id, .bySync)
         Pins.forget(space.id)
         if space.sharesSignIns != true { Spaces.erase(space.id) }
     }
@@ -1530,6 +1687,13 @@ final class MacSide: ICloudLocal {
     /// Kept, and every window told, which files its rows in them.
     func adopt(pinFolders folders: [PinFolder], space: UUID) { PinFolders.set(space, folders, from: nil) }
 
+    /// Only where the switch was never touched: a choice made here stands.
+    func showRows() {
+        let prefs = Shared.prefs
+        guard !prefs.listsPins, Store.settings.object(forKey: "pins.list") == nil else { return }
+        prefs.listsPins = true
+    }
+
     func bookmarks() -> [Bookmark] { Profiles.bookmarks(Profile.personalID).roots }
 
     func adopt(bookmarks roots: [Bookmark]) { Profiles.bookmarks(Profile.personalID).adopt(roots) }
@@ -1537,6 +1701,26 @@ final class MacSide: ICloudLocal {
     func settings() -> SharedSettings { ICloudMerge.settings(Shared.prefs) }
 
     func adopt(settings: SharedSettings) { ICloudMerge.apply(settings, to: Shared.prefs) }
+
+    var spacesOn: Bool { Shared.prefs.usesSpaces }
+
+    func home() -> UUID { Spaces.home(of: Profile.personalID) }
+
+    func take(home space: UUID) {
+        let profile = Profile.personalID
+        let old = home()
+        guard old != space, spaces().contains(where: { $0.id == space }) else { return }
+        Profiles.shared.rehome(profile, to: space)
+        let windows = Browsers.all.filter { $0.profileID == profile && !$0.isPopup }
+        for window in windows { window.followHome(from: old) }
+        // The old home, its tabs gone with the windows: as an import leaves
+        // an untouched home (Browser.takeArc), it goes. One still holding
+        // something (no window open to carry its tabs) stays, a space like
+        // any other.
+        if let window = windows.first(where: { $0.spaces.contains { $0.id == old } }), window.isUntouched(old) {
+            window.deleteSpace(old)
+        }
+    }
 }
 
 // MARK: - CloudKit

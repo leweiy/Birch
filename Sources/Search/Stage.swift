@@ -44,7 +44,7 @@ struct Page: View {
             // Split panes draw their layers through here too.
             // Cut to the card's corners itself, as Search's own pages are:
             // the card's clip doesn't reach under the page's AppKit view.
-            if tab.isBlank {
+            if tab.isBlank && browser?.homeBehindChrome != true {
                 BlankWall()
                     .clipShape(Metrics.cardOutline(corner, squareTop: squareTop))
             }
@@ -63,24 +63,32 @@ struct Page: View {
                 InternalPageView(browser: browser, tab: tab, page: page, corner: corner, squareTop: squareTop)
             }
 
-            if let cover = tab.cover {
-                // The page as it was left, while it is rebuilt underneath —
-                // anchored where the page itself starts, and never in the
-                // way of a click meant for the page. Up at once, since what
-                // it covers is not fit to be seen (a page waking up, or one
-                // landing from the floating window); off with a fade.
-                Image(nsImage: cover)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    // No smaller than nothing: a picture taken in a window of
-                    // another shape would otherwise ask for its own size, and
-                    // push the column aside until the page woke (#664).
-                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity,
-                           alignment: .topLeading)
-                    .clipped()
-                    .allowsHitTesting(false)
-                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
+            // In a stack of its own, so that going to another tab takes the
+            // picture off at once: the stage is one Page from tab to tab
+            // (App.swift), and the fade meant for a page coming in under its
+            // own picture played over the next tab, a ghost of the last
+            // one's page over a new tab (idea 1563).
+            ZStack {
+                if let cover = tab.cover {
+                    // The page as it was left, while it is rebuilt underneath —
+                    // anchored where the page itself starts, and never in the
+                    // way of a click meant for the page. Up at once, since what
+                    // it covers is not fit to be seen (a page waking up, or one
+                    // landing from the floating window); off with a fade.
+                    Image(nsImage: cover)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        // No smaller than nothing: a picture taken in a window of
+                        // another shape would otherwise ask for its own size, and
+                        // push the column aside until the page woke (#664).
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity,
+                               alignment: .topLeading)
+                        .clipped()
+                        .allowsHitTesting(false)
+                        .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                }
             }
+            .transaction(value: tab.id) { $0.animation = nil }
 
             if tab.reader, Shared.prefs.readerFollowsLook {
                 // One for each tab: the look it shows is the one the tab's
@@ -186,6 +194,18 @@ private struct Disc: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Palette.ink.opacity(0.4 + 0.6 * grown))
         }
+        .overlay(alignment: .topTrailing) {
+            if pull.newTab, !pull.leaves {
+                Image(systemName: "plus")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(Palette.ground)
+                    .frame(width: 17, height: 17)
+                    .background(Palette.ink, in: Circle())
+                    .overlay(Circle().strokeBorder(Palette.ground, lineWidth: 1.5))
+                    .offset(x: 2, y: -2)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
         .frame(width: 52, height: 52)
         .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
         .scaleEffect(scale)
@@ -226,6 +246,11 @@ private struct HistoryList: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 0)
+                    if pull.newTab, index == pull.picked {
+                        Image(systemName: "plus")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Palette.ink.opacity(0.75))
+                    }
                 }
                 .padding(.horizontal, 9)
                 .frame(height: 28)
@@ -365,9 +390,37 @@ final class StageView: NSView {
         return false
     }
 
+    /// Whether this page has a video out in macOS's picture in picture (or is
+    /// entering it). Kept in the window unseen like a page on a call: detached
+    /// from its window and paused, WebKit demotes and can suspend its process,
+    /// leaving macOS's picture in picture window stuck with unresponsive buttons.
+    static func inPictureInPicture(_ view: NSView) -> Bool {
+        (view as? PageView)?.inPictureInPicture == true
+    }
+
+    private static func shouldHold(_ view: NSView) -> Bool {
+        onCall(view) || inPictureInPicture(view)
+    }
+
     /// Whether this page is one kept here unseen for its call.
     func holdsCall(_ view: NSView) -> Bool {
         calls[ObjectIdentifier(view)]?.web === view
+    }
+
+    /// Whether this page is kept here unseen for macOS picture in picture.
+    func holdsPictureInPicture(_ view: NSView) -> Bool {
+        view.superview === self && view !== wanted && Self.inPictureInPicture(view)
+    }
+
+    /// Whether any unseen page here is kept for macOS picture in picture.
+    var hasHeldPictureInPicture: Bool {
+        subviews.contains { holdsPictureInPicture($0) }
+    }
+
+    /// Re-evaluate held background views after a page leaves picture in picture.
+    func updateHeld() {
+        settle()
+        superview?.needsLayout = true
     }
 
     func keep(_ page: NSView) {
@@ -378,7 +431,13 @@ final class StageView: NSView {
     func letGo(_ page: NSView) {
         guard parting === page else { return }
         parting = nil
-        if page.superview === self, page !== wanted { page.removeFromSuperview() }
+        if page.superview === self, page !== wanted {
+            if Self.shouldHold(page) {
+                hold(page)
+                return
+            }
+            page.removeFromSuperview()
+        }
         page.alphaValue = 1
     }
 
@@ -487,6 +546,9 @@ final class StageView: NSView {
         super.layout()
         applyCard()
         settle()
+        // The glass under the window leaves the page out only while it
+        // stands still (GlassPanes).
+        GlassPanes.unsettle(window)
     }
 
     /// A key the page didn't use, stopped here. WebKit gives such a key back
@@ -646,7 +708,7 @@ final class StageView: NSView {
                 view.alphaValue = 0
                 continue
             }
-            if Self.onCall(view) {
+            if Self.shouldHold(view) {
                 hold(view)
                 continue
             }
@@ -721,10 +783,10 @@ final class StageView: NSView {
         }
     }
 
-    /// A page on a call, kept: unseen, at the stage's size, and never the
-    /// one the keys go to. Out of the window, a page loses the keys by
-    /// itself; kept in it, a page that had them would go on taking what
-    /// you type in the tab in front.
+    /// A page on a call or in macOS picture in picture, kept: unseen, at the
+    /// stage's size, and never the one the keys go to. Out of the window, a
+    /// page loses the keys by itself; kept in it, a page that had them would
+    /// go on taking what you type in the tab in front.
     private func hold(_ view: NSView) {
         view.alphaValue = 0
         if !(inspecting && subviews.contains(where: Self.isInspector)) { view.frame = bounds }
@@ -732,6 +794,7 @@ final class StageView: NSView {
            responder === view || responder.isDescendant(of: view) {
             window.makeFirstResponder(nil)
         }
+        guard Self.onCall(view) else { return }
         let key = ObjectIdentifier(view)
         guard calls[key]?.web !== view, let web = view as? WKWebView else { return }
         calls[key]?.stop()
@@ -786,11 +849,12 @@ final class StageView: NSView {
             guard let wanted, wanted.superview === self else { return nil }
             return wanted.hitTest(convert(point, from: superview))
         }
-        if let hit, let held = subviews.first(where: { holdsCall($0) && (hit === $0 || hit.isDescendant(of: $0)) }),
+        if let hit, let held = subviews.first(where: { (holdsCall($0) || holdsPictureInPicture($0)) && (hit === $0 || hit.isDescendant(of: $0)) }),
            held !== wanted {
             guard let wanted, wanted.superview === self else { return nil }
             return wanted.hitTest(convert(point, from: superview))
         }
+        if hit === self, wanted == nil, hasHeldPictureInPicture { return nil }
         return hit
     }
 
@@ -1366,16 +1430,32 @@ struct DragStrip: NSViewRepresentable {
         func performDoubleClick(at inside: NSPoint) {
             guard let window else { return }
             // Above or below the tabs is title bar, not empty tab row.
-            if let onDoubleClick, inside.x >= reserved, inside.x <= bounds.width - trailing {
-                onDoubleClick()
-                return
+            let onTabRow = onDoubleClick != nil && inside.x >= reserved && inside.x <= bounds.width - trailing
+            switch DoubleClick.decide(onTabRow: onTabRow, likeTitleBar: Shared.prefs.tabRowDoubleClickLikeTitleBar,
+                                      system: UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")) {
+            case .newTab: onDoubleClick?()
+            case .zoom: window.zoom(nil)
+            case .minimize: window.miniaturize(nil)
+            case .nothing: break
             }
-            // System Settings › Desktop & Dock: what double-clicking a title
-            // bar should do. Unset means the default, which fills the screen.
-            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
-            case "Minimize": window.miniaturize(nil)
-            case "None": break
-            default: window.zoom(nil)
+        }
+    }
+
+    /// What a double-click on a strip does.
+    enum DoubleClick: Equatable {
+        case newTab, zoom, minimize, nothing
+
+        /// On empty tab row, a new tab, unless Settings › Tabs › "Double-click
+        /// beside the tabs acts as the title bar" is on (idea 1447); then,
+        /// and anywhere else on the strip, what System Settings › Desktop &
+        /// Dock says for a title bar (`AppleActionOnDoubleClick`). Unset or
+        /// "Maximize" fills the screen.
+        static func decide(onTabRow: Bool, likeTitleBar: Bool, system: String?) -> DoubleClick {
+            if onTabRow && !likeTitleBar { return .newTab }
+            switch system {
+            case "Minimize": return .minimize
+            case "None": return .nothing
+            default: return .zoom
             }
         }
     }
@@ -1486,13 +1566,51 @@ final class RestingLights: NSView {
     /// Set again each time the title bar is laid out — every change of
     /// screen, key window or size — and redrawn only when they moved.
     var spots: [CGRect] = [] {
-        didSet { if spots != oldValue { needsDisplay = true } }
+        didSet {
+            guard spots != oldValue else { return }
+            needsDisplay = true
+            updateTrackingAreas()
+        }
     }
 
+    private var tracking: NSTrackingArea?
+
+    /// The pointer over the buttons: macOS lights them up, colours and
+    /// signs, even with the app in the background, and these drawn on top
+    /// left grey circles over them, half covering what macOS drew (#1838,
+    /// seen on Sequoia in every layout). They step aside while it is there.
     override func draw(_ dirty: NSRect) {
+        let pointer = window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
+        guard RestingLights.drawn(spots: spots, pointer: pointer) else { return }
         Palette.NS.resting.setFill()
         for spot in spots { NSBezierPath(ovalIn: spot).fill() }
     }
+
+    /// Whether the circles are drawn with the pointer at `pointer`: not
+    /// while it is over the buttons, the gaps between them included, as
+    /// macOS lights all three at once.
+    static func drawn(spots: [CGRect], pointer: NSPoint?) -> Bool {
+        guard let pointer, let group = group(spots) else { return true }
+        return !group.contains(pointer)
+    }
+
+    private static func group(_ spots: [CGRect]) -> CGRect? {
+        guard let first = spots.first else { return nil }
+        return spots.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -2, dy: -2)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = nil
+        guard let group = RestingLights.group(spots) else { return }
+        let area = NSTrackingArea(rect: group, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { needsDisplay = true }
 
     /// Never in the way of a click: the real buttons are underneath, and they
     /// come back the moment the app does.
