@@ -70,6 +70,27 @@ enum TabLife: Int, CaseIterable, Identifiable {
     }
 }
 
+/// Which pins Next Tab, Previous Tab and ⌘1–9 count (Settings › Tabs).
+enum TabKeyPins: String {
+    case all, squares, none
+
+    static let key = "tabs.keysPins"
+    static let legacyKey = "tabs.keysLeaveOutPins"
+
+    init(saved: String?, leavesOutPins: Bool) {
+        self = saved.flatMap(Self.init(rawValue:)) ?? (leavesOutPins ? .none : .all)
+    }
+
+    func includes(isPin: Bool, shownAsRow: Bool) -> Bool {
+        guard isPin else { return true }
+        switch self {
+        case .all: return true
+        case .squares: return !shownAsRow
+        case .none: return false
+        }
+    }
+}
+
 /// Where a new tab goes in the row (Settings › Tabs).
 enum NewTabPlace: String {
     case next, top, end
@@ -434,6 +455,13 @@ final class Preferences: ObservableObject {
     /// made icons only by ⌘S (not chosen in Settings), with Only ⌘S brings
     /// the folded column back off.
     var edgeOpensIcons: Bool { shrinks && sideIcons && iconsTurnedByFold && !foldStaysPut }
+    /// Icons only: the tab you're on shows a big × in the middle of its
+    /// tile the moment the pointer is over it, and a click there closes it,
+    /// as before idea 1312 moved a small one to the corner after a dwell.
+    /// Easier to hit with poor eyesight (#1972). Off unless asked for.
+    @Published var iconCrossInMiddle: Bool {
+        didSet { store.set(iconCrossInMiddle, forKey: "sidebar.icons.crossMiddle") }
+    }
     /// ⌘S makes the column icons only, and gives it its titles back, rather
     /// than folding it away: the tabs stay in sight (idea 620). Off unless
     /// asked for; Settings › Appearance › Tabs.
@@ -486,7 +514,7 @@ final class Preferences: ObservableObject {
     /// and not with the column kept folded, where ⌘S is what brings it out
     /// to stay (see Fold.swift).
     var shrinks: Bool { sidebar && foldsToIcons && !sideHides }
-    /// Pulled narrower than Metrics.narrowLine, the column becomes a strip
+    /// Pulled past its least width (Metrics.narrowLine), the column becomes a strip
     /// of the sites' marks with its buttons, and pulled back out it has its
     /// titles again: under that width the rows' titles, the lights' row and
     /// the foot ran into each other. Off unless asked for; Settings ›
@@ -507,9 +535,9 @@ final class Preferences: ObservableObject {
     var iconColumn: Bool { sidebar && sideIcons && !iconsOpened || narrowStrip }
     /// The column's width as drawn: fixed with icons only, pulled by its
     /// edge otherwise (the width pulled is kept for when titles come back),
-    /// and never under the line while narrowing to the strip is on.
+    /// and never under the least width while narrowing to the strip is on.
     var columnWidth: CGFloat {
-        iconColumn ? Metrics.iconColumn : narrowsToIcons ? max(Metrics.narrowLine, sideWidth) : sideWidth
+        iconColumn ? Metrics.iconColumn : narrowsToIcons ? max(Metrics.sideMin, sideWidth) : sideWidth
     }
     /// The column's width as the page beside it is laid out: the icons'
     /// while they are opened over the page (iconsOpened).
@@ -539,6 +567,27 @@ final class Preferences: ObservableObject {
     /// it goes edge to edge there, as asked for on #607.
     @Published var cardsInFullScreen: Bool {
         didSet { store.set(cardsInFullScreen, forKey: "layout.cardsFullScreen") }
+    }
+    /// The window's three buttons stay in the column's or the tab bar's
+    /// corner when the window fills the screen, where macOS would otherwise
+    /// keep them in the bar that comes down with the menu bar (idea 1679,
+    /// see FullScreenLights). Off unless turned on.
+    @Published var lightsInFullScreen: Bool {
+        didSet { store.set(lightsInFullScreen, forKey: "window.lightsFullScreen") }
+    }
+    /// In full screen, the menu bar macOS brings down at the top of the
+    /// screen lies over the bars and the page, as until 1.0.17, rather than
+    /// pushing them down by what came down (FullScreenReveal, #2112). Off
+    /// unless turned on: the page then never moves as the menu bar comes
+    /// and goes, and the top of the tabs is under it while it is down.
+    @Published var menuBarOverPage: Bool {
+        didSet { store.set(menuBarOverPage, forKey: "window.menuBarOver") }
+    }
+    /// In edge-to-edge mode (`cards == false`), keeps the hidden or folded
+    /// vertical sidebar floating as a rounded card over the page (#1952).
+    /// Off unless turned on.
+    @Published var floatingColumn: Bool {
+        didSet { store.set(floatingColumn, forKey: "sidebar.floating") }
     }
     /// The window's own corners square while ⌘S has the column folded away,
     /// the page then reaching every edge of it; round again as the column
@@ -594,6 +643,11 @@ final class Preferences: ObservableObject {
     /// to tab (see LiquidTab.swift). Off unless turned on; macOS 26 on.
     @Published var liquidTabs: Bool {
         didSet { store.set(liquidTabs, forKey: "tabs.liquid") }
+    }
+    /// The live pinned square on the glass too, once the glass is on. On
+    /// unless turned off.
+    @Published var liquidPins: Bool {
+        didSet { store.set(liquidPins, forKey: "tabs.liquid.pins") }
     }
     /// Frosted, the Mac's blur since Big Sur, or Liquid Glass, from macOS 26.
     @Published var glassStyle: GlassStyle {
@@ -654,14 +708,33 @@ final class Preferences: ObservableObject {
     @Published var popupSites: Set<String> {
         didSet { store.set(Array(popupSites).sorted(), forKey: "privacy.popupSites") }
     }
+    /// Sites that may open an app without asking (AppSites.swift): each a
+    /// registrable domain, with the bundle ids of the apps it may open.
+    /// Empty until you tick the box in the Open app question; Settings ›
+    /// Privacy lists them.
+    @Published var appSites: [String: Set<String>] {
+        didSet { store.set(appSites.mapValues { Array($0).sorted() }, forKey: "privacy.appSites") }
+    }
     /// Tabs nobody has looked at for half an hour give their page back and
     /// keep where they were. On unless turned off.
     @Published var sleepsTabs: Bool {
         didSet { store.set(sleepsTabs, forKey: "tabs.sleep") }
     }
+    /// Pages that save by themselves (Google Docs, Sheets, Slides) sleep
+    /// with the others even while holding something typed (idea 1654). Off
+    /// unless chosen: anything typed keeps a tab awake.
+    @Published var sleepsSelfSaving: Bool {
+        didSet { store.set(sleepsSelfSaving, forKey: "tabs.sleep.selfSaving") }
+    }
     /// A resting tab's title and icon fade until you go to it. Off unless chosen.
     @Published var dimsSleepingTabs: Bool {
         didSet { store.set(dimsSleepingTabs, forKey: "tabs.sleep.dim") }
+    }
+    /// Pins not opened since launch look asleep too, as they did before
+    /// 1.0.25, so the column shows which pins hold a page (#2140). Off
+    /// unless chosen.
+    @Published var dimsWaitingPins: Bool {
+        didSet { store.set(dimsWaitingPins, forKey: "tabs.sleep.dimWaitingPins") }
     }
     /// Back, forward and reload, each hidden on its own, for whoever uses
     /// the keys: the tabs get the room (idea 815). Shown unless hidden.
@@ -771,10 +844,9 @@ final class Preferences: ObservableObject {
     @Published var switcherLeavesOutPins: Bool {
         didSet { store.set(switcherLeavesOutPins, forKey: "tabs.switcherLeavesOutPins") }
     }
-    /// Next Tab, Previous Tab and ⌘1–9 leave out pinned tabs, as the ⌃Tab
-    /// switcher can (#1832). Off unless asked for.
-    @Published var tabKeysLeaveOutPins: Bool {
-        didSet { store.set(tabKeysLeaveOutPins, forKey: "tabs.keysLeaveOutPins") }
+    /// Next Tab, Previous Tab and ⌘1–9 count all pins unless asked otherwise.
+    @Published var tabKeyPins: TabKeyPins {
+        didSet { store.set(tabKeyPins.rawValue, forKey: TabKeyPins.key) }
     }
     /// Private tabs in a window of their own, one for each profile (see
     /// Browsers.privateWindow). Off: in the window they were asked for in.
@@ -785,6 +857,12 @@ final class Preferences: ObservableObject {
     /// open with a private window (#1889). Off unless asked for.
     @Published var newTabsArePrivate: Bool {
         didSet { store.set(newTabsArePrivate, forKey: "tabs.newPrivate") }
+    }
+    /// ⌘T opens another new tab even with an empty one open, as Safari's
+    /// does, instead of going to that one (#1945; idea 1638). Off unless
+    /// asked for.
+    @Published var newTabEveryTime: Bool {
+        didSet { store.set(newTabEveryTime, forKey: "tabs.newEveryTime") }
     }
     /// Where a new tab goes in the row. Next unless asked for.
     @Published var newTabPlace: NewTabPlace {
@@ -822,6 +900,17 @@ final class Preferences: ObservableObject {
     @Published var groupLine: Bool {
         didSet { store.set(groupLine, forKey: "groups.line") }
     }
+    /// What a launch opens on, as Settings › When Search opens offers it:
+    /// read from and written to start.fresh alone, so a choice made with
+    /// the old switch stands, and the launch (App, SessionCookies), which
+    /// reads that key, follows the picker.
+    enum StartupMode: String, CaseIterable {
+        case continueLast = "continue"
+        case newTab = "newTab"
+
+        init(fresh: Bool) { self = fresh ? .newTab : .continueLast }
+        var fresh: Bool { self == .newTab }
+    }
     /// Each launch starts with a fresh window: the pins stay, last time's
     /// other tabs don't come back (see Session.startFresh). Off unless
     /// asked for (#406).
@@ -829,6 +918,10 @@ final class Preferences: ObservableObject {
         didSet { store.set(startsFresh, forKey: Preferences.freshKey) }
     }
     nonisolated static let freshKey = "start.fresh"
+    var startupMode: StartupMode {
+        get { StartupMode(fresh: startsFresh) }
+        set { startsFresh = newValue.fresh }
+    }
     /// Ask before the Quit menu or ⌘Q closes the app. Off unless asked for.
     @Published var confirmsQuit: Bool {
         didSet { store.set(confirmsQuit, forKey: Preferences.confirmQuitKey) }
@@ -929,6 +1022,11 @@ final class Preferences: ObservableObject {
     @Published var tabRowDoubleClickLikeTitleBar: Bool {
         didSet { store.set(tabRowDoubleClickLikeTitleBar, forKey: "tabs.doubleClickTitleBar") }
     }
+    /// Clear over the loose tabs leaves the one on screen at the first click
+    /// and takes it at the second (#1976). Off unless turned on.
+    @Published var clearKeepsFront: Bool {
+        didSet { store.set(clearKeepsFront, forKey: "tabs.clearKeepsFront") }
+    }
     /// The ad blocker. On unless turned off; there is nothing else to it.
     @Published var shielded: Bool {
         didSet { store.set(shielded, forKey: "shield") }
@@ -958,6 +1056,15 @@ final class Preferences: ObservableObject {
         didSet {
             store.set(triesHTTPSFirst, forKey: "privacy.httpsFirst")
             HTTPSFirst.on = triesHTTPSFirst
+        }
+    }
+    /// Wi-Fi that wants a sign-in first (see CaptivePortal.swift): a bar at
+    /// the foot of the window offers the login page. Off unless turned on;
+    /// while off nothing runs and nothing is sent.
+    @Published var detectsCaptivePortals: Bool {
+        didSet {
+            store.set(detectsCaptivePortals, forKey: "network.captivePortal")
+            CaptivePortal.shared.setEnabled(detectsCaptivePortals)
         }
     }
     /// Ad-click IDs taken off links before the page loads (see
@@ -1019,11 +1126,28 @@ final class Preferences: ObservableObject {
             FormRelay.contacts = fillsContacts
         }
     }
+    /// Cards and addresses saved in Search, under a checkout's boxes
+    /// (Cards.swift, #2013). Off unless turned on.
+    @Published var fillsCards: Bool {
+        didSet {
+            store.set(fillsCards, forKey: "cards.fill")
+            FormRelay.cards = fillsCards
+            if !fillsCards { CardProof.forget() }
+        }
+    }
     /// Accounts from the Mac's Passwords app under the sign-in box too, by
     /// Apple's helper for its Chrome extension (ApplePasswords.swift). Off
     /// unless turned on: unofficial, and it pairs with a code.
     @Published var applePasswords: Bool {
         didSet { store.set(applePasswords, forKey: "passwords.apple") }
+    }
+    /// The pairing with Apple Passwords outlives Search's quits (#1515):
+    /// a keeper of Search's own holds Apple's helper until you disconnect,
+    /// turn Apple Passwords off, or the Mac restarts (AppleKeeper.swift), so
+    /// a relaunch asks for no code. Off unless chosen: no keeper, no second
+    /// process, the pairing ends with Search.
+    @Published var appleStaysConnected: Bool {
+        didSet { store.set(appleStaysConnected, forKey: "passwords.apple.keep") }
     }
     /// The first launch has been walked through. Until then the welcome
     /// stands over the window.
@@ -1101,6 +1225,15 @@ final class Preferences: ObservableObject {
         didSet {
             store.set(sitesStyles, forKey: "sites.styles")
             SiteStyles.shared.on = sitesStyles
+        }
+    }
+
+    /// Your own page scripts from `Store.folder/Scripts` (see UserScripts.swift).
+    /// Off unless turned on; off, nothing is read or injected.
+    @Published var userScripts: Bool {
+        didSet {
+            store.set(userScripts, forKey: "sites.scripts")
+            UserScripts.shared.on = userScripts
         }
     }
 
@@ -1224,6 +1357,9 @@ final class Preferences: ObservableObject {
     @Published var splitControls: Bool {
         didSet { store.set(splitControls, forKey: "split.controls") }
     }
+    @Published var singleKeyNavigation: Bool {
+        didSet { store.set(singleKeyNavigation, forKey: "keys.singleNavigation") }
+    }
     /// ⌫ goes back a page and ⇧⌫ forward, as Safari once had it: only when
     /// no field or editable text has the keys and nothing else is held,
     /// which WebKit decides (see Web.backspace). Off unless asked for, as
@@ -1235,6 +1371,39 @@ final class Preferences: ObservableObject {
         }
     }
     nonisolated static let backspaceKey = "keys.backspaceBack"
+    /// Tab goes to each link on a page too, as Safari's "Press Tab to
+    /// highlight each item on a webpage" does (see Web.tabLinks). Off, as in
+    /// Safari: ⌥Tab reaches the links meanwhile (#2107).
+    @Published var tabHighlightsLinks: Bool {
+        didSet {
+            store.set(tabHighlightsLinks, forKey: Preferences.tabLinksKey)
+            Web.tabLinksEverywhere()
+        }
+    }
+    nonisolated static let tabLinksKey = "keys.tabLinks"
+    /// Escape stops a page still loading, once nothing else of Search's is
+    /// up for it to put away, as in Safari (#1950; idea 1636). Off unless
+    /// asked for.
+    @Published var escapeStopsLoading: Bool {
+        didSet { store.set(escapeStopsLoading, forKey: "keys.escapeStops") }
+    }
+    /// The trackpad's taps as a back or forward swipe arms, steps back and
+    /// walks the history list (idea 1772). On unless turned off.
+    @Published var swipeTaps: Bool {
+        didSet {
+            store.set(swipeTaps, forKey: "swipe.taps")
+            PageView.swipeTaps = swipeTaps
+        }
+    }
+    /// A paused tab keeps the Mac's media keys even after Search goes to the
+    /// background, instead of handing them back after ten seconds (#1989).
+    /// Off unless asked for.
+    @Published var keepsMediaKeys: Bool {
+        didSet {
+            store.set(keepsMediaKeys, forKey: "media.keepKeys")
+            if !keepsMediaKeys { MediaKeysKeeper.shared.settingChanged() }
+        }
+    }
     /// Pins as in Arc: a link from a pinned tab to another site opens in a
     /// peek, so the pin stays on its page (see Peek.swift), and ⌘W takes it
     /// back to the page it was pinned at. Half of "Pins keep their site"
@@ -1301,6 +1470,20 @@ final class Preferences: ObservableObject {
         didSet { store.set(spaceButtons, forKey: Preferences.spaceButtonsKey) }
     }
     nonisolated static let spaceButtonsKey = "spaces.buttons"
+    /// With a button per space, the spaces you aren't in as small dots
+    /// in their colour; the one on screen keeps its icon (#1756). Off unless asked for.
+    @Published var spaceDots: Bool {
+        didSet { store.set(spaceDots, forKey: Preferences.spaceDotsKey) }
+    }
+    nonisolated static let spaceDotsKey = "spaces.dots"
+    /// The space's icon and name above the column's rows, as Arc heads its
+    /// pinned tabs with the space's name. Off unless asked for, and only with
+    /// spaces on.
+    @Published var spaceHeading: Bool {
+        didSet { store.set(spaceHeading, forKey: Preferences.spaceHeadingKey) }
+    }
+    nonisolated static let spaceHeadingKey = "spaces.heading"
+    var showsSpaceHeading: Bool { spaceHeading && usesSpaces }
     /// Whether the space buttons stand in for the dot: asked for, with spaces on.
     var showsSpaceButtons: Bool { spaceButtons && usesSpaces }
     /// A button at the column's foot that lays every space's column out
@@ -1311,6 +1494,14 @@ final class Preferences: ObservableObject {
     }
     nonisolated static let spreadDoorKey = "spaces.spread"
     var showsSpreadDoor: Bool { spreadDoor && usesSpaces }
+    /// With the spaces out side by side, Bookmarks, Downloads, Settings,
+    /// History and Archived Tabs shown beside the tray, in the panels' room, rather than in a tab
+    /// (SpacesSpread.swift, #1958). Off unless asked for: it changes where
+    /// ⌘, ⇧⌘J and the bookmarks list come up while the spaces are out.
+    @Published var spreadPages: Bool {
+        didSet { store.set(spreadPages, forKey: Preferences.spreadPagesKey) }
+    }
+    nonisolated static let spreadPagesKey = "spaces.spreadPages"
     /// Which site goes to which space, for that.
     @Published var spaceRoutes: [SpaceRoute] {
         didSet { store.set(spaceRoutes.map(\.plist), forKey: SpaceRoutes.rulesKey) }
@@ -1333,6 +1524,11 @@ final class Preferences: ObservableObject {
     /// downloads (see Fetching.swift). Off unless asked for.
     @Published var alwaysShowsDownloads: Bool {
         didSet { store.set(alwaysShowsDownloads, forKey: "downloads.button") }
+    }
+    /// A download's Show in Finder, Resume and Remove as a folder, ▶
+    /// and a red ✕, not words (see DownloadsPanel). Off unless asked for.
+    @Published var downloadIcons: Bool {
+        didSet { store.set(downloadIcons, forKey: "downloads.icons") }
     }
     /// Where Downloads opens, from its button, ⇧⌘J or the menu (see
     /// Browser.showDownloads). A tab unless asked for.
@@ -1421,6 +1617,13 @@ final class Preferences: ObservableObject {
         didSet { store.set(waitsForPlay, forKey: Preferences.waitsKey) }
     }
     nonisolated static let waitsKey = "media.click"
+    /// Every site plays its videos with sound, as Safari's Allow All
+    /// Auto-Play has it; waitsForPlay wins. Off unless asked for. The two
+    /// are Settings › Auto-play (see Preferences.autoplay).
+    @Published var playsSound: Bool {
+        didSet { store.set(playsSound, forKey: Preferences.soundKey) }
+    }
+    nonisolated static let soundKey = "media.sound"
     /// Empty follows the Mac's preferred language.
     @Published var translateTarget: String {
         didSet { store.set(translateTarget, forKey: "translate.target") }
@@ -1531,6 +1734,13 @@ final class Preferences: ObservableObject {
     @Published var pinFolderPeek: Bool {
         didSet { store.set(pinFolderPeek, forKey: "pins.folderPeek") }
     }
+    /// The card pins show on hover (pinPreviews) on every tab too: a row in
+    /// the column, a tile in the column of icons, a page in a peek list.
+    /// Off unless turned on: a card under the pointer on every tab is a
+    /// change of look (#2057).
+    @Published var tabPreviews: Bool {
+        didSet { store.set(tabPreviews, forKey: "tabs.preview") }
+    }
     /// A pin goes back to the page it was pinned at when it is closed with
     /// ⌘W and when Search opens again, as Arc's pins do, rather than keeping
     /// wherever it was taken since. The other half of "Pins keep their
@@ -1552,11 +1762,24 @@ final class Preferences: ObservableObject {
     @Published var pinLinksOpenTabs: Bool {
         didSet { store.set(pinLinksOpenTabs, forKey: "pins.linksNewTab") }
     }
+    /// Settings › Spaces & Pins › Advanced › Use the same tab across spaces: a
+    /// pin every space shows keeps one page as you move between the spaces of a
+    /// window that share sign-ins (see Browser.exchangePins). Off unless turned
+    /// on.
+    @Published var pinsSameTab: Bool {
+        didSet { store.set(pinsSameTab, forKey: "pins.sameTab") }
+    }
     /// A pinned row wears a cross rather than a minus, and the cross deletes
     /// the pin, as the tab menu's Delete does (idea 1453); a pin put down
     /// keeps its cross too. Off, the minus puts the pin down, as in Arc.
     @Published var pinCrossDeletes: Bool {
         didSet { store.set(pinCrossDeletes, forKey: "pins.crossDeletes") }
+    }
+    /// A pinned row away from the page it was pinned at wears a slash
+    /// between its icon and its title, as Arc's pinned tabs do (SideRow).
+    /// Off unless asked for: the row is as it was, its icon the way back.
+    @Published var pinSlash: Bool {
+        didSet { store.set(pinSlash, forKey: "pins.slash") }
     }
     /// The column's pinned squares don't dim while asleep, and the one you're
     /// on takes `Palette.ground` with a border in its icon's colours, as in Arc
@@ -1584,6 +1807,9 @@ final class Preferences: ObservableObject {
     /// Whether the shared pins are in the rows: asked for, and with Spaces
     /// on. Off, they wait in pins.json for the switch to come back.
     var showsSharedPins: Bool { sharesPins && usesSpaces }
+    /// Whether a shared pin's page goes with you from space to space: asked
+    /// for, and with shared pins in the rows to go with.
+    var reusesSharedPins: Bool { pinsSameTab && showsSharedPins }
     /// The AI add-on: summaries of the page and questions about it (see
     /// AIAssist). Off unless asked for; nothing is sent until you ask.
     @Published var ai: Bool {
@@ -1688,6 +1914,13 @@ final class Preferences: ObservableObject {
     @Published var fieldOnWindow: Bool {
         didSet { store.set(fieldOnWindow, forKey: "field.window") }
     }
+    /// An empty tab's field higher up the window, where The field in the
+    /// middle of the window puts ⌘L's, rather than a little above the
+    /// middle: a picture behind new tabs (Settings › Themes) keeps its
+    /// middle in sight, faces and all (#1442, idea 1003). Off unless asked for.
+    @Published var newTabFieldHigh: Bool {
+        didSet { store.set(newTabFieldHigh, forKey: "newtab.high") }
+    }
     /// The page behind ⌘T's and ⌘L's field covered whole, rather than
     /// dimmed and still showing through: for whoever finds it busy. A plain
     /// cover, nothing worked out from the page. Off unless asked for.
@@ -1706,6 +1939,11 @@ final class Preferences: ObservableObject {
     /// rather than in Search's window. Off unless asked for.
     @Published var launcherLittle: Bool {
         didSet { store.set(launcherLittle, forKey: "launcher.little") }
+    }
+    /// The key brings the field up with a window of Search's in front too,
+    /// rather than leaving the key to the page (#1970). Off unless asked for.
+    @Published var launcherInSearch: Bool {
+        didSet { store.set(launcherInSearch, forKey: "launcher.inSearch") }
     }
     /// The key it is on, chosen in Settings. None until then.
     @Published var launcherKey: LauncherKey? {
@@ -1787,6 +2025,7 @@ final class Preferences: ObservableObject {
         foldButton = store.bool(forKey: "sidebar.foldButton")
         sideIcons = store.bool(forKey: "sidebar.icons")
         foldsToIcons = store.bool(forKey: "sidebar.foldIcons")
+        iconCrossInMiddle = store.bool(forKey: "sidebar.icons.crossMiddle")
         iconsTurnedByFold = store.bool(forKey: "sidebar.foldTurned")
         foldStaysPut = store.bool(forKey: "sidebar.foldStays")
         saysOpenedBehind = store.object(forKey: "fold.saysOpenedBehind") as? Bool ?? true
@@ -1798,6 +2037,9 @@ final class Preferences: ObservableObject {
         sideWidth = min(Metrics.sideMax, max(Metrics.sideMin, CGFloat(width)))
         cards = store.object(forKey: "layout.cards") as? Bool ?? true
         cardsInFullScreen = store.bool(forKey: "layout.cardsFullScreen")
+        floatingColumn = store.bool(forKey: "sidebar.floating")
+        lightsInFullScreen = store.bool(forKey: "window.lightsFullScreen")
+        menuBarOverPage = store.bool(forKey: "window.menuBarOver")
         squareFolded = store.bool(forKey: "window.squareFolded")
         addressLine = store.bool(forKey: "address.shown")
         let fades = store.bool(forKey: "scrollbars.fade")
@@ -1810,6 +2052,7 @@ final class Preferences: ObservableObject {
         glassClear = (store.object(forKey: "window.glass.clear") as? Double).map { min(1, max(0, $0)) } ?? 0.5
         glassStyle = store.string(forKey: "window.glass.style").flatMap(GlassStyle.init) ?? .frosted
         liquidTabs = store.bool(forKey: "tabs.liquid")
+        liquidPins = store.object(forKey: "tabs.liquid.pins") as? Bool ?? true
         glyph = store.string(forKey: "glyph").flatMap(Glyph.init) ?? Glyph.standard
         engine = store.string(forKey: "search.engine").flatMap(Engine.init) ?? .standard
         customEngine = store.string(forKey: "search.custom") ?? ""
@@ -1823,8 +2066,12 @@ final class Preferences: ObservableObject {
         // Built in, with no switch since 27 Nov 2026; a choice made before stands (see Retired).
         popupWindows = Retired.on("tabs.popupWindows", store)
         popupSites = Set(store.stringArray(forKey: "privacy.popupSites") ?? [])
+        appSites = (store.dictionary(forKey: "privacy.appSites") as? [String: [String]])?
+            .mapValues { Set($0) }.filter { !$0.value.isEmpty } ?? [:]
         sleepsTabs = store.object(forKey: "tabs.sleep") as? Bool ?? true
         dimsSleepingTabs = store.bool(forKey: "tabs.sleep.dim")
+        dimsWaitingPins = store.bool(forKey: "tabs.sleep.dimWaitingPins")
+        sleepsSelfSaving = store.bool(forKey: "tabs.sleep.selfSaving")
         hidesBack = store.bool(forKey: "helm.back.hidden")
         hidesForward = store.bool(forKey: "helm.forward.hidden")
         hidesReload = store.bool(forKey: "helm.reload.hidden")
@@ -1849,7 +2096,8 @@ final class Preferences: ObservableObject {
         homeTiles = store.bool(forKey: "home.tiles")
         switcherBehindFirst = store.bool(forKey: "tabs.switcherBehindFirst")
         switcherLeavesOutPins = store.bool(forKey: "tabs.switcherLeavesOutPins")
-        tabKeysLeaveOutPins = store.bool(forKey: "tabs.keysLeaveOutPins")
+        tabKeyPins = TabKeyPins(saved: store.string(forKey: TabKeyPins.key),
+                               leavesOutPins: store.bool(forKey: TabKeyPins.legacyKey))
         // Built in, with no switch since 27 Nov 2026; a choice made before stands (see Retired).
         frontLinksBeside = Retired.on("tabs.frontBeside", store)
         // Built in, with no switch since 27 Nov 2026; a choice made before stands (see Retired).
@@ -1860,6 +2108,7 @@ final class Preferences: ObservableObject {
         groupLine = store.object(forKey: "groups.line") as? Bool ?? true  // fork:
         privateTabsInSeparateWindow = store.bool(forKey: "tabs.privateWindow")
         newTabsArePrivate = store.bool(forKey: "tabs.newPrivate")
+        newTabEveryTime = store.bool(forKey: "tabs.newEveryTime")
         newTabPlace = store.string(forKey: "tabs.newPlace").flatMap(NewTabPlace.init(rawValue:)) ?? .next
         startsFresh = store.bool(forKey: Preferences.freshKey)
         confirmsQuit = store.bool(forKey: Preferences.confirmQuitKey)
@@ -1884,6 +2133,7 @@ final class Preferences: ObservableObject {
         tidiesTitles = store.bool(forKey: "tabs.tidy")
         tabClickRenames = store.bool(forKey: "tabs.clickRenames")
         tabRowDoubleClickLikeTitleBar = store.bool(forKey: "tabs.doubleClickTitleBar")
+        clearKeepsFront = store.bool(forKey: "tabs.clearKeepsFront")
         shielded = store.object(forKey: "shield") as? Bool ?? true
         let keeps = store.object(forKey: "sites.keep") as? Bool ?? true
         keepsSignIns = keeps
@@ -1897,6 +2147,7 @@ final class Preferences: ObservableObject {
         let https = store.object(forKey: "privacy.httpsFirst") as? Bool ?? true
         triesHTTPSFirst = https
         HTTPSFirst.on = https
+        detectsCaptivePortals = store.bool(forKey: "network.captivePortal")
         let removes = store.object(forKey: "privacy.clickIDs") as? Bool ?? true
         removesClickIDs = removes
         ClickIDs.on = removes
@@ -1939,9 +2190,13 @@ final class Preferences: ObservableObject {
         fillsPasswords = store.object(forKey: "passwords.fill") as? Bool ?? true
         asksBeforeFilling = store.bool(forKey: "passwords.fill.prove")
         applePasswords = store.bool(forKey: "passwords.apple")
+        appleStaysConnected = store.bool(forKey: "passwords.apple.keep")
         let contacts = store.bool(forKey: "contacts.fill")
         fillsContacts = contacts
         FormRelay.contacts = contacts
+        let cards = store.bool(forKey: "cards.fill")
+        fillsCards = cards
+        FormRelay.cards = cards
         // Anyone who already has a session was here before the welcome
         // existed; they are not asked to sit through it.
         welcomed = store.bool(forKey: "welcomed") || store.object(forKey: "glyph") != nil
@@ -1952,9 +2207,12 @@ final class Preferences: ObservableObject {
         // Built in, with no switch since 27 Nov 2026; a choice made before stands (see Retired).
         pinFolders = Retired.on("pins.folders", store)
         pinFolderPeek = store.bool(forKey: "pins.folderPeek")
+        tabPreviews = store.bool(forKey: "tabs.preview")
         pinCommandOpensTab = store.bool(forKey: "pins.commandNewTab")
         pinLinksOpenTabs = store.bool(forKey: "pins.linksNewTab")
+        pinsSameTab = store.bool(forKey: "pins.sameTab")
         pinCrossDeletes = store.bool(forKey: "pins.crossDeletes")
+        pinSlash = store.bool(forKey: "pins.slash")
         pinColours = store.bool(forKey: "pins.colours")
         // "Pins keep their site": built in, with no switch since 27 Nov 2026
         // (see Retired). Its two keys are read as the switch read them (see
@@ -1970,9 +2228,11 @@ final class Preferences: ObservableObject {
         updateNote = store.object(forKey: Self.updateNoteKey) as? Bool ?? true
         floatingNewTab = store.bool(forKey: "newtab.floating")
         fieldOnWindow = store.bool(forKey: "field.window")
+        newTabFieldHigh = store.bool(forKey: "newtab.high")
         fieldHidesPage = Retired.off("field.hidesPage", store)
         launcher = store.bool(forKey: "launcher.on")
         launcherLittle = store.bool(forKey: "launcher.little")
+        launcherInSearch = store.bool(forKey: "launcher.inSearch")
         launcherKey = store.data(forKey: "launcher.key").flatMap { try? JSONDecoder().decode(LauncherKey.self, from: $0) }
         recentInNewTab = Retired.on("newtab.recent", store)
         arcTabPopup = store.bool(forKey: "newtab.arc")
@@ -1997,6 +2257,7 @@ final class Preferences: ObservableObject {
         escapeTwice = store.bool(forKey: "fullscreen.escapeTwice")
         keepsWindow = store.bool(forKey: "fullscreen.keepsWindow")
         waitsForPlay = store.bool(forKey: Preferences.waitsKey)
+        playsSound = store.bool(forKey: Preferences.soundKey)
         translateTarget = store.string(forKey: "translate.target") ?? ""
         translateAlways = Set(store.stringArray(forKey: PageTranslator.alwaysKey) ?? [])
         installsUpdates = store.object(forKey: Updater.installKey) as? Bool ?? true
@@ -2009,7 +2270,14 @@ final class Preferences: ObservableObject {
         splitsOnDrop = store.bool(forKey: "tabs.dropOnto")
         splitsSideBySide = store.bool(forKey: "tabs.splitRow")
         splitControls = store.bool(forKey: "split.controls")
+        singleKeyNavigation = store.bool(forKey: "keys.singleNavigation")
         backspaceGoesBack = store.bool(forKey: Preferences.backspaceKey)
+        tabHighlightsLinks = store.bool(forKey: Preferences.tabLinksKey)
+        escapeStopsLoading = store.bool(forKey: "keys.escapeStops")
+        keepsMediaKeys = store.bool(forKey: "media.keepKeys")
+        let taps = store.object(forKey: "swipe.taps") as? Bool ?? true
+        swipeTaps = taps
+        PageView.swipeTaps = taps
         pinsPeek = keepsSite
         readsTwins = Retired.off("reader.twins", store)
         // Built in, with no switch since 27 Nov 2026; a choice made before stands (see Retired).
@@ -2019,7 +2287,10 @@ final class Preferences: ObservableObject {
         webmail = store.string(forKey: "mail.webmail").flatMap(Webmail.init(rawValue:)) ?? .none
         sendsLinksToSpaces = store.bool(forKey: SpaceRoutes.key)
         spaceButtons = store.bool(forKey: Preferences.spaceButtonsKey)
+        spaceDots = store.bool(forKey: Preferences.spaceDotsKey)
+        spaceHeading = store.bool(forKey: Preferences.spaceHeadingKey)
         spreadDoor = store.bool(forKey: Preferences.spreadDoorKey)
+        spreadPages = store.bool(forKey: Preferences.spreadPagesKey)
         spaceRoutes = (store.array(forKey: SpaceRoutes.rulesKey) ?? []).compactMap(SpaceRoute.init(plist:))
         spaceForOtherLinks = store.string(forKey: SpaceRoutes.otherKey).flatMap(UUID.init)
         asksSpaceForLinks = store.bool(forKey: "links.ask")
@@ -2031,6 +2302,7 @@ final class Preferences: ObservableObject {
         bookmarksFromMenu = store.bool(forKey: "bookmarks.fromMenu")
         goToSelection = store.object(forKey: "menu.goToSelection") as? Bool ?? true
         alwaysShowsDownloads = store.bool(forKey: "downloads.button")
+        downloadIcons = store.bool(forKey: "downloads.icons")
         downloadsOpening = store.string(forKey: "downloads.open").flatMap(DownloadsOpening.init(rawValue:)) ?? .tab
         let links = store.object(forKey: "links.show") as? Bool ?? true
         showsLinks = links
@@ -2046,6 +2318,9 @@ final class Preferences: ObservableObject {
         let styles = Retired.on("sites.styles", store)
         sitesStyles = styles
         SiteStyles.shared.on = styles
+        let scripts = store.bool(forKey: "sites.scripts")
+        userScripts = scripts
+        UserScripts.shared.on = scripts
         inspectorChrome = store.bool(forKey: "inspector.chrome")
         inspectorDark = store.bool(forKey: "inspector.dark")
         let scrolls = store.bool(forKey: "autoscroll")
@@ -2166,6 +2441,7 @@ final class Preferences: ObservableObject {
         take(\.sideIcons, store.bool(forKey: "sidebar.icons"))
         take(\.iconsTurnedByFold, foldTurned)
         take(\.foldsToIcons, store.bool(forKey: "sidebar.foldIcons"))
+        take(\.iconCrossInMiddle, store.bool(forKey: "sidebar.icons.crossMiddle"))
         take(\.foldStaysPut, store.bool(forKey: "sidebar.foldStays"))
         take(\.narrowsToIcons, store.object(forKey: "sidebar.narrowIcons") as? Bool ?? true)
         take(\.narrowed, store.bool(forKey: "sidebar.narrowed"))
@@ -2175,6 +2451,9 @@ final class Preferences: ObservableObject {
             .flatMap { Preferences.sidePanelWidths.contains($0) ? $0 : nil }, or: 380)
         take(\.cards, "layout.cards", store.object(forKey: "layout.cards") as? Bool, or: true)
         take(\.cardsInFullScreen, store.bool(forKey: "layout.cardsFullScreen"))
+        take(\.floatingColumn, store.bool(forKey: "sidebar.floating"))
+        take(\.lightsInFullScreen, store.bool(forKey: "window.lightsFullScreen"))
+        take(\.menuBarOverPage, store.bool(forKey: "window.menuBarOver"))
         take(\.squareFolded, store.bool(forKey: "window.squareFolded"))
         take(\.addressLine, store.bool(forKey: "address.shown"))
         take(\.scrollbarsFade, store.bool(forKey: "scrollbars.fade"))
@@ -2185,6 +2464,7 @@ final class Preferences: ObservableObject {
         take(\.glassClear, "window.glass.clear", (store.object(forKey: "window.glass.clear") as? Double).map { min(1, max(0, $0)) }, or: 0.5)
         take(\.glassStyle, "window.glass.style", store.string(forKey: "window.glass.style").flatMap(GlassStyle.init), or: .frosted)
         take(\.liquidTabs, store.bool(forKey: "tabs.liquid"))
+        take(\.liquidPins, store.object(forKey: "tabs.liquid.pins") as? Bool ?? true)
         take(\.bounces, Retired.off("pages.bounce", store))
         Swipe.bounces = bounces
         take(\.glyph, "glyph", store.string(forKey: "glyph").flatMap(Glyph.init), or: Glyph.standard)
@@ -2193,6 +2473,7 @@ final class Preferences: ObservableObject {
         take(\.tabClickKeepsName, store.bool(forKey: "tabs.clickKeepsName"))
         take(\.tabClickRenames, store.bool(forKey: "tabs.clickRenames"))
         take(\.tabRowDoubleClickLikeTitleBar, store.bool(forKey: "tabs.doubleClickTitleBar"))
+        take(\.clearKeepsFront, store.bool(forKey: "tabs.clearKeepsFront"))
         take(\.instantMotion, store.bool(forKey: Motion.instantKey))
         take(\.showsTabShortcuts, store.bool(forKey: "tabs.shortcuts"))
         take(\.spacesOnCommand, store.bool(forKey: Preferences.spacesOnCommandKey))

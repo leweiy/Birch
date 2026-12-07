@@ -156,6 +156,13 @@ additively:
   after each deletion, so deleting several, one after another, still
   carries; only a list that drops several at once (a Mac that was away
   while two were deleted) doesn't.
+- **Two Macs' spaces lists are merged, not one dropped (Mac only).** A
+  `spaces` list written by a Mac that hadn't fetched the other's latest
+  (a conflict, or a newer list over one this Mac changed since) is merged
+  against the last list this Mac and iCloud agreed on: a space only one
+  side has stays if it was added there, and goes if it was agreed (deleted
+  on the other side). The merge goes up stamped after both. Records and
+  the iPhone are unchanged.
 - **Pin folders, the same way (Mac only, idea 1608).** A Mac doesn't take a
   `pinfolders.<space>` list that is empty, or lacks two or more of the
   folders it has there: it keeps its own and writes them again, as for
@@ -182,7 +189,10 @@ additively:
   has some (and shares the first's sign-ins), passing over spaces with none
   (its own empty first space at the top, when it turned sync on first after
   Search's data was deleted), and its empty first space leaves `spaces`
-  (idea 1457). Records and the iPhone are unchanged.
+  (idea 1457). A Mac whose spaces switch was never touched (a new
+  install's, off) switches spaces on once it has more than one space,
+  after that home is settled, so the other Mac's spaces show there too
+  (idea 1457, 2 Dec). Records and the iPhone are unchanged.
 - **Mac only, not in this contract:** pins shown in every space (shared
   pins), the folder sync (it may be on beside this one: that Mac then
   carries pins, spaces, bookmarks and settings between the two), a space's
