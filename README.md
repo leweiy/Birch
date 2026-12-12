@@ -1,3 +1,11 @@
+> **Birch** is a personal fork of [Search](https://github.com/driceroland/Search)
+> by Office Commun, kept in step with each Search release. It adds containers
+> (tabs side by side, each signed in as someone different), ⌘T that stays in
+> the current tab group, and ⌘E to open a new tab in a container: see
+> [ROADMAP-BIRCH.md](ROADMAP-BIRCH.md). It isn't made by or affiliated with
+> Office Commun. Everything below is Search's own README, and its download
+> links install Search, not Birch.
+
 # Search
 
 A small, fast, quiet web browser for the Mac, by [Office Commun](https://officecommun.com).
