@@ -116,6 +116,8 @@ extension Browser {
         // Only if it was out: set at all, every row of the column is built
         // again, 30 of them with 30 tabs, before the slide starts.
         if peeking { peeking = false }
+        // A reveal from the keyboard may still be waiting for its first frame.
+        floatingSidebarHeld = false
         foldTicket += 1
         // Going away, however the column or the strip moves, what a page
         // grows into is in its own colour until WebKit has drawn it there
@@ -169,6 +171,11 @@ extension Browser {
     /// time; coming back, it is put in its place, still clear, a turn
     /// before it fades in.
     func moveColumn(out: Bool, _ change: @escaping () -> Void) {
+        // The column is about to lift off the glass or come back onto it:
+        // the blur is whole at once, not left with the hole cut around the
+        // folded page that covered the window, or the column would show the
+        // desktop through it until the page's card settled and cut it again.
+        GlassPanes.unsettle(window)
         guard prefs.sidebar, Motion.fadesColumn else {
             withAnimation(Motion.folding(out: out)) { change() }
             return
@@ -320,10 +327,33 @@ extension Browser {
         }
     }
 
+    var canToggleFloatingSidebar: Bool {
+        prefs.sidebar && folded && !frontFillsHere && !isPopup
+    }
+
+    func toggleFloatingSidebar() {
+        guard canToggleFloatingSidebar else { return }
+        if dismissFloatingSidebar() { return }
+        floatingSidebarHeld = true
+        if !peeking { peek(true, fromShortcut: true) }
+    }
+
+    func dismissFloatingSidebar() -> Bool {
+        guard floatingSidebarHeld else { return false }
+        floatingSidebarHeld = false
+        if peeking { peek(false) }
+        return true
+    }
+
     /// The folded column out over the page, or back in.
-    func peek(_ out: Bool) {
+    func peek(_ out: Bool, fromShortcut: Bool = false) {
         if out, leavingOnGlass { leaveOnGlass(false) }
-        moveColumn(out: out) { self.peeking = out }
+        moveColumn(out: out) {
+            // In fade mode the reveal starts a turn later. It may have
+            // been dismissed or docked while waiting for that frame.
+            guard !fromShortcut || (self.floatingSidebarHeld && self.canToggleFloatingSidebar) else { return }
+            self.peeking = out
+        }
     }
 
     /// A page filling the screen in front of this window. With
@@ -332,6 +362,7 @@ extension Browser {
     /// be used beside the video.
     func fillsHere(_ tab: Tab) -> Bool {
         guard tab.immersed else { return false }
+        if tab.built?.usesInWindowFullScreen == true { return true }
         guard prefs.keepsWindow, let window, tab.built?.fullscreenState == .inFullscreen else { return true }
         return !window.isOnActiveSpace
     }
@@ -483,6 +514,40 @@ enum EdgeAsk {
     static var late: Bool {
         guard let out else { return false }
         return ProcessInfo.processInfo.systemUptime - out.since > Fold.askWait
+    }
+}
+
+/// The menus open in the app: a tab's right-click menu, the column's own,
+/// a menu opened from one of them. The column stays out while one is,
+/// wherever the pointer goes on it: a menu opens beside the column, and the
+/// hand reading it has left the column, which the fold used to take as its
+/// cue to slide away — with the menu still open, or a Site Information…
+/// card left hanging from a column that had gone.
+@MainActor
+enum OpenMenus {
+    /// Menus tracking now. A submenu begins and ends within its menu's
+    /// tracking, hence a count rather than a flag.
+    private static var open = 0
+    private static var watching = false
+
+    static var isOpen: Bool { open > 0 }
+
+    /// Hears every menu begin and end, once, the first time a column asks.
+    static func watch() {
+        guard !watching else { return }
+        watching = true
+        let centre = NotificationCenter.default
+        centre.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { open += 1 }
+        }
+        centre.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { open = max(0, open - 1) }
+        }
+        // A menu is let go as the app goes behind, and one that doesn't say
+        // so would keep the column out for good.
+        centre.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { open = 0 }
+        }
     }
 }
 
@@ -751,6 +816,7 @@ struct Fold: View {
         .onAppear {
             hideLights()
             watch()
+            OpenMenus.watch()
         }
         .onDisappear {
             resetPending()
@@ -816,10 +882,11 @@ struct Fold: View {
             browser.peeking = false
             browser.moveColumn(out: !hides) { browser.folded = hides }
         }
-        // The address typed into a row is done with, and the pointer went
-        // elsewhere while it was: the column goes the way it would have.
-        .onChange(of: browser.editingTab) { _, editing in
-            if editing == nil, !inside, browser.peeking { peek(false) }
+        // The address typed into a row, or the name of a new group or
+        // folder, is done with, and the pointer went elsewhere while it was:
+        // the column goes the way it would have.
+        .onChange(of: browser.namingInColumn) { _, naming in
+            if !naming, !inside, browser.peeking { peek(false) }
         }
         // The bookmarks list closed with the pointer elsewhere: the same.
         .onChange(of: browser.bookmarksOpen) { _, open in
@@ -827,14 +894,17 @@ struct Fold: View {
         }
     }
 
-    /// A popover opened from a button in the column, still open: the
-    /// bookmarks list or the extensions menu. Folding the column would take
-    /// it along, so it holds the column out wherever the pointer has gone,
-    /// on the way to a bookmark over the page included (#88).
+    /// Something opened from the column, still open: the bookmarks list, an
+    /// extension's menu, the site card, or any menu in the app — a tab's
+    /// right-click menu, the column's own, or a menu opened from either.
+    /// Folding the column would take it along, or leave a card hanging from
+    /// a column that had gone, so it holds the column out wherever the
+    /// pointer goes, on the way to a menu beside it included (#88).
     private var holding: Bool {
         if browser.bookmarksOpen { return true }
-        if #available(macOS 15.4, *), Extensions.shared.menuOpen { return true }
-        return false
+        if #available(macOS 15.4, *), Extensions.of(browser.profileID).menuOpen { return true }
+        if SiteCardPanel.isShown(in: browser.window) { return true }
+        return OpenMenus.isOpen
     }
 
     /// Folded, and not taken over by a page filling the screen.
@@ -1055,7 +1125,7 @@ struct Fold: View {
         let open = Fold.iconsOpen(opened: prefs.iconsOpened, over: inWindow && !corner && (front || top == window.windowNumber),
                                   distance: distance, width: prefs.columnWidth, pressed: NSEvent.pressedMouseButtons,
                                   holding: onOwnPanel || popup || holding || pointer.edgeHeld
-                                      || browser.editingTab != nil || Bench.iconsHeld)
+                                      || browser.namingInColumn || Bench.iconsHeld)
         if open {
             if let leaving { leaving.cancel(); self.leaving = nil }
             // A hover's answer, not a slide: the hand is already on its tile,
@@ -1064,7 +1134,7 @@ struct Fold: View {
         } else if prefs.iconsOpened, leaving == nil {
             let going = DispatchWorkItem {
                 leaving = nil
-                guard prefs.iconsOpened, browser.editingTab == nil, !holding else { return }
+                guard prefs.iconsOpened, !browser.namingInColumn, !holding else { return }
                 withAnimation(Motion.quick) { prefs.iconsOpened = false }
             }
             leaving = going
@@ -1155,6 +1225,7 @@ struct Fold: View {
     /// Out at once; in only once the pointer has stayed away for the grace,
     /// counted from when it left rather than from its latest move.
     private func peek(_ out: Bool) {
+        guard !browser.floatingSidebarHeld else { return }
         if out {
             if let leaving {
                 leaving.cancel()
@@ -1166,7 +1237,7 @@ struct Fold: View {
             guard leaving == nil else { return }
             let going = DispatchWorkItem {
                 leaving = nil
-                guard browser.editingTab == nil, !holding else { return }
+                guard !browser.floatingSidebarHeld, !browser.namingInColumn, !holding else { return }
                 browser.peek(false)
             }
             leaving = going

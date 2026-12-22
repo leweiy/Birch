@@ -96,11 +96,11 @@ final class Containers: ObservableObject {
     private static var stores: [UUID: WKWebsiteDataStore] = [:]
 
     /// Built exactly as a space's own store is.
-    static func store(for id: UUID) -> WKWebsiteDataStore {
+    static func store(for id: UUID, space: UUID? = nil) -> WKWebsiteDataStore {
         if let made = stores[id] { return made }
         let made = WKWebsiteDataStore(forIdentifier: id)
         if Store.keepsSignIns { Store.followSignIns(made) } else { Store.followCookies(made) }
-        BrowserProxy.shared.attach(made)
+        BrowserProxy.shared.attach(made, profile: Spaces.profile(of: space ?? Spaces.current))
         stores[id] = made
         return made
     }

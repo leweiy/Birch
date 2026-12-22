@@ -94,6 +94,13 @@ struct Greys {
     /// than `tile` on the white (0.035 against 0.035), so a pin under the
     /// pointer didn't change at all.
     var tileHover: Color { wash }
+    /// A line between things (a Split View tab's halves, its edge): black
+    /// or white thinly, as Palette.hairline lands on the plain ground, so on
+    /// Liquid Glass or a space's colour it stays a faint line rather than
+    /// the opaque near-white stroke it was there (#2463).
+    var hairline: Color { bold ? Self.boldHairline : Self.plainHairline }
+    private static let plainHairline = shade(0.09, 0.10)
+    private static let boldHairline = shade(0.14, 0.24)
 
     // Black in a light window, white in a dark one, at the strength that
     // lands on the same grey as Palette's over the ground they lie on (the
@@ -239,10 +246,13 @@ enum Metrics {
         Shared.prefs.compactStrip && !Shared.prefs.sidebar ? 36 : 52
     }
     /// With the tabs down the side the page is a card: this far from the
-    /// window's edges (and from the column, folded away), and its corners
-    /// this round.
+    /// window's edges (and from the column, folded away).
     static let cardGap: CGFloat = 8
-    static let cardRadius: CGFloat = 10
+    /// The window's radius less the gap, so the corners nest (#2214).
+    @MainActor static let cardRadius: CGFloat = {
+        let window = CGFloat(WindowCorners.system)
+        return window > 0 ? max(0, window - cardGap) : 10
+    }()
 
     /// The page's outline on its card: round at all four corners, or at the
     /// bottom two only when the row above the page is inside the card with
@@ -317,6 +327,9 @@ enum Metrics {
     /// 104: narrower than this a tab is its mark alone.
     static let tabTitled: CGFloat = tabFixed + tabTitleRoom
     static let tabMinWidth: CGFloat = 36
+    /// A tab down to its mark, this wide or wider, keeps its cross at its
+    /// right, apart from the mark in its middle (#2493).
+    static func tabCrossBeside(span: CGFloat) -> Bool { span >= 60 }
     static let tabGap: CGFloat = 2
     /// A pinned tab is a square the height of the row, holding one letter.
     static let pinWidth: CGFloat = 30
@@ -344,6 +357,30 @@ enum Metrics {
     /// without the strip coming at the slightest move.
     static let narrowLine: CGFloat = sideMin - 24
     static let sideMax: CGFloat = 440
+}
+
+/// How wide Search's own pages are in a tab of their own (Plate, Settings):
+/// centred as the card is, a little wider on a large window, never past
+/// a margin on a narrow one (#2654).
+enum OwnPageMetrics {
+    static let edgeMargin: CGFloat = 28
+    static let listTabCap: CGFloat = 680
+    static let settingsTabCap: CGFloat = 680
+    static let settingsColumn: CGFloat = 600
+    static let listTabLift: CGFloat = 64
+
+    static func listWidth(card: CGFloat, in total: CGFloat) -> CGFloat {
+        let target = min(listTabCap, card + listTabLift)
+        let room = max(0, total - edgeMargin * 2)
+        guard room > 0 else { return card }
+        return min(target, room)
+    }
+
+    static func settingsWidth(in pane: CGFloat) -> CGFloat {
+        let room = max(0, pane - edgeMargin * 2)
+        guard room > 0 else { return settingsColumn }
+        return min(settingsTabCap, max(settingsColumn, min(room, settingsTabCap)))
+    }
 }
 
 /// The handle on an edge that pulls: the column's, the side panel's and the
@@ -392,6 +429,9 @@ struct CursorGround: NSViewRepresentable {
 }
 
 final class CursorGroundView: NSView {
+    private var lastCursorBounds: NSRect = .zero
+    private var cursorResetTicket = 0
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func resetCursorRects() {
@@ -423,12 +463,24 @@ final class CursorGroundView: NSView {
     // appeared. Without this the arrow only shows after a twitch.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        lastCursorBounds = bounds
         window?.invalidateCursorRects(for: self)
     }
 
     override func layout() {
         super.layout()
-        window?.invalidateCursorRects(for: self)
+        guard bounds != lastCursorBounds else { return }
+        lastCursorBounds = bounds
+        if window?.inLiveResize == true {
+            cursorResetTicket += 1
+            let ticket = cursorResetTicket
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                guard let self, ticket == self.cursorResetTicket, let window = self.window else { return }
+                window.invalidateCursorRects(for: self)
+            }
+        } else {
+            window?.invalidateCursorRects(for: self)
+        }
     }
 }
 
@@ -472,7 +524,24 @@ struct ResizeEdgeCursor: NSViewRepresentable {
         func resync(pointer: NSPoint? = nil) {
             guard let window else { return set(false) }
             let spot = convert(pointer ?? window.mouseLocationOutsideOfEventStream, from: nil)
-            set(bounds.contains(spot))
+            let on = bounds.contains(spot)
+            set(on)
+            if !on { letCursorGo() }
+        }
+
+        /// Whether a mouse button is down (a hook for tests).
+        static var buttonsDown: () -> Bool = { NSEvent.pressedMouseButtons != 0 }
+
+        /// Off the edge, the left-right cursor goes back to the arrow. AppKit
+        /// sends the exit, but the column under the pointer is SwiftUI with
+        /// no cursor of its own, so nothing set another: the left-right
+        /// cursor stayed over the tabs until the pointer reached the page.
+        /// The same after a pull let go away from the edge. Not while a
+        /// button is down, as the pull holds the cursor itself; and only
+        /// over our own cursor, so a page's cursor is left alone.
+        func letCursorGo() {
+            guard !Self.buttonsDown(), NSCursor.current == NSCursor.resizeLeftRight else { return }
+            NSCursor.arrow.set()
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -499,7 +568,10 @@ struct ResizeEdgeCursor: NSViewRepresentable {
             set(true)
         }
 
-        override func mouseExited(with event: NSEvent) { set(false) }
+        override func mouseExited(with event: NSEvent) {
+            set(false)
+            letCursorGo()
+        }
 
         /// AppKit sends no exit when the edge moves away from a pointer that
         /// stays still: the folded column sliding back out of the way took
@@ -517,6 +589,7 @@ struct ResizeEdgeCursor: NSViewRepresentable {
         override func viewDidHide() {
             super.viewDidHide()
             set(false)
+            letCursorGo()
         }
 
         private func set(_ on: Bool) {
@@ -699,6 +772,7 @@ enum Motion {
 
     /// That fade's length.
     static let fade: TimeInterval = 0.2
+    static let spaceFade: TimeInterval = 0.15
 }
 
 /// Search's mark — Drice's Subtract.svg, a pill with an S cut out of it,
@@ -893,7 +967,7 @@ struct CardEdge: ViewModifier {
 private struct CardShape: InsettableShape {
     let on: Bool
     var insets = EdgeInsets()
-    var corner: CGFloat = Metrics.cardRadius
+    var corner: CGFloat
     var scale: CGFloat = 0
     var inset: CGFloat = 0
 

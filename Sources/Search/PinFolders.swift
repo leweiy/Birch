@@ -31,6 +31,8 @@ struct PinFolder: Codable, Equatable, Identifiable {
     /// A live folder's posts as last fetched, kept so a launch without the
     /// network still has them.
     var items: [FeedItem]? = nil
+    /// Index in the tab group palette. None is omitted, as in an older file.
+    var color: Int? = nil
 
     var isLive: Bool { feed != nil }
 }
@@ -43,7 +45,7 @@ struct FeedItem: Codable, Equatable, Identifiable {
 }
 
 extension PinFolder {
-    private enum Keys: String, CodingKey { case id, name, parent, collapsed, feed, items }
+    private enum Keys: String, CodingKey { case id, name, parent, collapsed, feed, items, color }
 
     /// Leniently, as TabGroup: a folder saved without its folded state is
     /// an open one, and a parent that doesn't read is the top.
@@ -53,6 +55,7 @@ extension PinFolder {
         name = try c.decode(String.self, forKey: .name)
         parent = try? c.decodeIfPresent(UUID.self, forKey: .parent)
         collapsed = (try? c.decodeIfPresent(Bool.self, forKey: .collapsed)) ?? false
+        color = try? c.decodeIfPresent(Int.self, forKey: .color)
         feed = try? c.decodeIfPresent(URL.self, forKey: .feed)
         items = feed == nil ? nil : (try? c.decodeIfPresent([FeedItem].self, forKey: .items)) ?? nil
     }
@@ -61,9 +64,10 @@ extension PinFolder {
 /// The shape of the folders, worked out: what is drawn, what may go where.
 /// Pure, so the tests can hold it.
 enum PinTree {
-    /// A folder, in a folder, in a folder: no deeper. Arc lets them go on;
-    /// a column 260 points wide does not have the room.
-    static let maxDepth = 3
+    /// Five folders deep, no deeper. Arc lets them go on; at 14 points a
+    /// level, a pin in the fifth still has room for its title in the
+    /// column's 232 points.
+    static let maxDepth = 5
 
     /// One line of the pinned rows: a folder's heading or a pin, with how
     /// far in it is set (0 at the top).
@@ -78,31 +82,38 @@ enum PinTree {
     /// folder that would hold itself, puts the folder at the top; one deeper
     /// than maxDepth goes into the deepest folder above it that may hold it.
     static func sanitized(_ folders: [PinFolder]) -> [PinFolder] {
-        var out = folders
-        var seen = Set<UUID>()
-        out = out.filter { seen.insert($0.id).inserted }
-        let ids = Set(out.map(\.id))
-        let live = Set(out.filter(\.isLive).map(\.id))
+        // Walk parents by ID, keeping the first folder for a repeated ID.
+        var indices: [UUID: Int] = [:]
+        var out: [PinFolder] = []
+        for folder in folders where indices[folder.id] == nil {
+            indices[folder.id] = out.count
+            out.append(folder)
+        }
         for index in out.indices {
-            if let parent = out[index].parent, !ids.contains(parent) || parent == out[index].id || live.contains(parent) {
-                out[index].parent = nil
-            }
+            guard let parent = out[index].parent else { continue }
+            if let at = indices[parent], at != index, !out[at].isLive { continue }
+            out[index].parent = nil
         }
         // Cycles: walk up from each; a folder met twice is cut loose there.
         for index in out.indices {
+            guard out[index].parent != nil else { continue }
             var visited: Set<UUID> = [out[index].id]
             var current = out[index].parent
-            while let id = current, let at = out.firstIndex(where: { $0.id == id }) {
+            while let id = current, let at = indices[id] {
                 guard visited.insert(id).inserted else { out[index].parent = nil; break }
                 current = out[at].parent
             }
         }
         // Too deep: up to the ancestor at maxDepth - 1.
         for index in out.indices {
-            var chain = ancestors(of: out[index].id, in: out)
-            while chain.count >= maxDepth {
-                chain.removeFirst()
-                out[index].parent = chain.first
+            var chain: [UUID] = []
+            var current = out[index].parent
+            while let id = current, let at = indices[id] {
+                chain.append(id)
+                current = out[at].parent
+            }
+            if chain.count >= maxDepth {
+                out[index].parent = chain.suffix(maxDepth - 1).first
             }
         }
         return out
@@ -177,19 +188,52 @@ enum PinTree {
         return (kept, moved)
     }
 
+    /// A folder and every folder inside it.
+    static func subtree(_ id: UUID, in folders: [PinFolder]) -> Set<UUID> {
+        guard folders.contains(where: { $0.id == id }) else { return [] }
+        return Set(folders.map(\.id).filter { $0 == id || ancestors(of: $0, in: folders).contains(id) })
+    }
+
+    /// A folder and everything set in it carried to another space's folders
+    /// (Move Folder to Space): out of `source`, and at the top of `target`
+    /// after its own folders, the folders inside it keeping their places
+    /// under it. Unchanged when `id` isn't in `source`.
+    static func carrying(_ id: UUID, from source: [PinFolder], onto target: [PinFolder])
+        -> (left: [PinFolder], there: [PinFolder]) {
+        let carried = subtree(id, in: source)
+        guard !carried.isEmpty else { return (source, target) }
+        // The root lands at the top: the folder it sat in stays behind.
+        let moved = source.filter { carried.contains($0.id) }.map { folder -> PinFolder in
+            var folder = folder
+            if folder.id == id { folder.parent = nil }
+            return folder
+        }
+        return (source.filter { !carried.contains($0.id) }, target.filter { !carried.contains($0.id) } + moved)
+    }
+
     /// The pinned rows as drawn: from the top, each level's folders, each
     /// followed by what it holds unless it is folded, then that level's
     /// pins. A pin whose folder is gone is at the top. `pins` are the rows
     /// only, in their order; `showing`, a pin drawn even inside a folded
-    /// folder, as Arc keeps the page you are on in sight.
-    static func lines(pins: [(id: UUID, folder: UUID?)], folders: [PinFolder], showing: UUID? = nil) -> [Line] {
+    /// folder, as Arc keeps the page you are on in sight; `kept`, pins
+    /// drawn under their folder's heading while it is folded, as Arc keeps
+    /// the pages you have open (#1603): only a folded folder's own, not
+    /// those of a folder inside one.
+    static func lines(pins: [(id: UUID, folder: UUID?)], folders: [PinFolder], showing: UUID? = nil,
+                      kept: Set<UUID> = []) -> [Line] {
+        if folders.isEmpty { return pins.map { .pin($0.id, depth: 0) } }
         let folders = sanitized(folders)
-        // A pin can't be in a live folder: one that says it is, is at the top.
-        let ids = Set(folders.filter { !$0.isLive }.map(\.id))
-        let home = { (folder: UUID?) -> UUID? in folder.flatMap { ids.contains($0) ? $0 : nil } }
+        // Keep each level in its original order. Pins without a folder
+        // and pins naming a missing or live one belong at the top.
+        let children = Dictionary(grouping: folders, by: \.parent)
+        let ids = Set(folders.lazy.filter { !$0.isLive }.map(\.id))
+        let rows = Dictionary(grouping: pins) { pin in
+            pin.folder.flatMap { ids.contains($0) ? $0 : nil }
+        }
         var out: [Line] = []
-        func walk(_ parent: UUID?, depth: Int, folded: Bool) {
-            for folder in folders where folder.parent == parent {
+        // `heading`: the folder whose level this is has its heading drawn.
+        func walk(_ parent: UUID?, depth: Int, folded: Bool, heading: Bool) {
+            for folder in children[parent] ?? [] {
                 if !folded { out.append(.folder(folder, depth: depth)) }
                 if folder.isLive {
                     if !folded && !folder.collapsed {
@@ -197,13 +241,13 @@ enum PinTree {
                     }
                     continue
                 }
-                walk(folder.id, depth: depth + 1, folded: folded || folder.collapsed)
+                walk(folder.id, depth: depth + 1, folded: folded || folder.collapsed, heading: !folded)
             }
-            for pin in pins where home(pin.folder) == parent && (!folded || pin.id == showing) {
+            for pin in rows[parent] ?? [] where !folded || pin.id == showing || (heading && kept.contains(pin.id)) {
                 out.append(.pin(pin.id, depth: depth))
             }
         }
-        walk(nil, depth: 0, folded: false)
+        walk(nil, depth: 0, folded: false, heading: true)
         return out
     }
 
@@ -399,7 +443,7 @@ enum PinTree {
                         id = same.id
                     } else {
                         id = UUID()
-                        folders.append(PinFolder(id: id, name: inner.title, parent: parent))
+                        folders.append(PinFolder(id: id, name: inner.title, parent: parent, color: inner.color))
                     }
                     take(inner.items, parent: id, depth: depth + 1)
                 }

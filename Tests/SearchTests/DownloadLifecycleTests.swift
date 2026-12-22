@@ -48,6 +48,9 @@ final class DownloadLifecycleTests: XCTestCase {
         try FileManager.default.createDirectory(at: downloadFolder, withIntermediateDirectories: true)
         browser.prefs.downloads = downloadFolder
         browser.prefs.asksWhereToSave = false
+        // These ask for the same fixture again and again, some at once:
+        // the warning before a second download (DownloadTwiceTests) is off.
+        browser.prefs.warnsDownloadingTwice = false
 
         window = NSWindow(
             contentRect: NSRect(x: -20000, y: -20000, width: 700, height: 680),
@@ -605,6 +608,24 @@ final class DownloadLifecycleTests: XCTestCase {
 /// gets no downloads file back when it lands.
 @MainActor
 final class DeletedProfileDownloadsTests: XCTestCase {
+    override class func setUp() {
+        TestWorld.enter()
+        super.setUp()
+    }
+
+    func testDeletingAProfileReleasesOnlyItsButtonEvenAfterALateLookup() {
+        let profile = Profiles.shared.add(named: "Downloads test")
+        let fetches = Shared.fetches
+        let personal = fetches.gauge(of: Profile.personalID)
+        weak var gauge = fetches.gauge(of: profile.id)
+        XCTAssertNotNil(gauge)
+        Profiles.shared.delete(profile.id)
+        XCTAssertNil(gauge)
+        gauge = fetches.gauge(of: profile.id)
+        XCTAssertNil(gauge, "a late lookup cannot restore the cached button")
+        XCTAssertTrue(fetches.gauge(of: Profile.personalID) === personal)
+    }
+
     func testADeletedProfilesListIsNeverWrittenAgain() {
         let kept = UUID(), gone = UUID()
         XCTAssertTrue(Loot.of(kept).persists)

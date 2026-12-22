@@ -329,11 +329,10 @@ final class ContainersTests: XCTestCase {
     }
 
     func testWebKitLinkLeavesContainerButScriptPopupKeepsIt() async throws {
-        let source = front(in: client.id)
-        source.web.stopLoading()
+        let source = browser.newTab(container: .some(client.id))
         source.web.loadHTMLString("<a id='link' href='https://outside.example/' target='_blank'>Outside</a><form id='form' action='https://forms.example/' target='_blank'><input name='query' value='report'></form>", baseURL: page)
         for _ in 0..<200 {
-            if !source.web.isLoading { break }
+            if (try? await source.web.evaluateJavaScript("!!document.getElementById('link')") as? Bool) == true { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         source.popupGesture.record(origin: nil, kind: "input")
@@ -383,11 +382,10 @@ final class ContainersTests: XCTestCase {
             "/target": .init(type: "text/html", body: "<title>Restricted</title><script>document.title='Scripts ran'</script>")
         ])
         defer { server.stop() }
-        let source = front(in: client.id)
-        source.web.stopLoading()
+        let source = browser.newTab(container: .some(client.id))
         source.web.loadHTMLString("<iframe sandbox='allow-popups allow-same-origin' srcdoc=\"<a id='link' href='\(server.url("/target").absoluteString)' target='_blank'>Open</a>\"></iframe>", baseURL: page)
         for _ in 0..<200 {
-            if !source.web.isLoading { break }
+            if (try? await source.web.evaluateJavaScript("!!document.querySelector('iframe')?.contentDocument?.getElementById('link')") as? Bool) == true { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         source.popupGesture.record(origin: "https://app.example:0", kind: "input")

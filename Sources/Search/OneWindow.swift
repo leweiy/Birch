@@ -318,6 +318,8 @@ extension Browsers {
         // put away here it waited for the pointer to go back to the edge.
         // The new window's own watch takes it in once the pointer leaves.
         next.peeking = current.folded && current.peeking
+        next.floatingSidebarHeld = next.peeking && current.floatingSidebarHeld
+        current.floatingSidebarHeld = false
         guard let window = next.window else {
             becameKey(next)
             return
@@ -426,7 +428,7 @@ extension Browser {
     /// its own, or past the last the card for a new one — unless another
     /// profile's spaces come next.
     func drawsPage(after at: Int) -> Bool {
-        at < spaces.count && (at + 1 < spaces.count || makingSpace || profileBeyond(1) == nil)
+        at < spaces.count && (at + 1 < spaces.count || makingSpace || (profileBeyond(1) == nil && !spacesWrap))
     }
 }
 
@@ -458,9 +460,11 @@ enum FrameHold {
         }
         held[key] = (frame, until, watch)
         DispatchQueue.main.asyncAfter(deadline: .now() + span) { [weak window] in
-            guard let window, let kept = held[ObjectIdentifier(window)], kept.until <= ProcessInfo.processInfo.systemUptime + 0.01 else { return }
-            restore(window)
-            release(ObjectIdentifier(window))
+            // A window may be gone before the timer fires. Remove its watch
+            // even then, but leave a later hold on the same key alone.
+            guard held[key]?.until == until else { return }
+            if let window { restore(window) }
+            release(key)
         }
     }
 
@@ -477,7 +481,7 @@ enum FrameHold {
         if window.frame != kept.frame { window.setFrame(kept.frame, display: true) }
     }
 
-    static func isHeld(_ window: NSWindow) -> Bool { held[ObjectIdentifier(window)] != nil }
+    static func isHeld(_ key: ObjectIdentifier) -> Bool { held[key] != nil }
 
     private static func release(_ key: ObjectIdentifier) {
         if let watch = held.removeValue(forKey: key)?.watch { NotificationCenter.default.removeObserver(watch) }

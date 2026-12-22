@@ -389,6 +389,24 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(Array(back.bySpace.keys), [mine])
     }
 
+    /// A pinned Split View never syncs, but a pass leaves the split of pins
+    /// this Mac knows as it is: taken out, one kept in every space would
+    /// come apart in every space (#2663).
+    func testAKnownPinKeepsItsSplitAndItsShape() {
+        let s = UUID(), pair = UUID()
+        var one = pin("O", "https://one.example/"), two = pin("T", "https://two.example/")
+        one.pair = pair
+        one.shape = PairShape(axis: .horizontal, lanes: [1, 1], sizes: [0.7, 0.3], across: [1, 1])
+        two.pair = pair
+        var own = pin("M", "https://mail.example/"), cal = pin("C", "https://cal.example/")
+        own.pair = UUID()
+        cal.pair = own.pair
+        let items = SyncItems.pins(bySpace: [s: [own, cal]], shared: [one, two], base: [:])
+        let back = SyncItems.applyPins(items, spaces: [s], local: [s: [own, cal]], localShared: [one, two])
+        XCTAssertEqual(back.shared, [one, two], "the shared split, its pair and shape kept")
+        XCTAssertEqual(back.bySpace[s], [own, cal], "a space's own split too")
+    }
+
     // MARK: - pin folders
 
     /// One Mac's pinned rows in one space, synced as the app does: its
@@ -445,8 +463,8 @@ final class SyncTests: XCTestCase {
         let s = UUID()
         let feed = URL(string: "https://blog.example/feed")!
         let work = PinFolder(id: UUID(), name: "Work")
-        let inner = PinFolder(id: UUID(), name: "Inner", parent: work.id)
-        let live = PinFolder(id: UUID(), name: "Blog", feed: feed)
+        let inner = PinFolder(id: UUID(), name: "Inner", parent: work.id, color: 2)
+        let live = PinFolder(id: UUID(), name: "Blog", feed: feed, color: 5)
         var mail = pin("M", "https://mail.example/", listed: true)
         mail.folder = inner.id
         var items = SyncItems.pins(bySpace: [s: [mail]], shared: [], base: [:])
@@ -462,6 +480,15 @@ final class SyncTests: XCTestCase {
         // Neither is in what goes.
         XCTAssertEqual(SyncItems.pinFolders([s: [folded, inner, fetched]]), SyncItems.pinFolders([s: [work, inner, live]]))
         // Every item is one this build reads, so can be deleted.
+        for (key, text) in items { XCTAssertTrue(SyncItems.understood(key, text), key) }
+    }
+
+    func testAFolderWhoseColorDoesntReadIsKeptAsNone() {
+        let s = UUID(), work = PinFolder(id: UUID(), name: "Work"), odd = PinFolder(id: UUID(), name: "Odd")
+        var items = SyncItems.pinFolders([s: [work, odd]])
+        items[SyncItems.pinFolderKey(s, work.id)] = #"{"name":"Work","color":"blue"}"#
+        items[SyncItems.pinFolderKey(s, odd.id)] = #"{"name":"Odd","color":1e40}"#
+        XCTAssertEqual(SyncItems.applyPinFolders(items, space: s, local: []), [work, odd])
         for (key, text) in items { XCTAssertTrue(SyncItems.understood(key, text), key) }
     }
 

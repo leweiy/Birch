@@ -6,8 +6,10 @@ extension Browser {
         guard prefs.bookmarksBar else { return false }
         // Folded away, the bar goes with the tabs, except on a new tab when
         // it is asked for on new tabs only: there it is the way to the
-        // bookmarks with the column out of sight (#1625).
-        if folded {
+        // bookmarks with the column out of sight (#1625). With the address in
+        // its row above the page, that row stays when the column folds, and
+        // the bar stays under it, as in other browsers (reported by email).
+        if folded, !prefs.toolbar {
             return prefs.sidebar && prefs.bookmarksNewTabOnly && active?.isBlank == true
         }
         return !prefs.bookmarksNewTabOnly || (active?.isBlank ?? true)
@@ -23,7 +25,7 @@ extension Browser {
 // Off unless asked for — Settings › Tabs, or Bookmarks › Show Bookmarks Bar
 // — since the page gives up a strip of its height to it. It goes with the
 // tabs when they fold away (⌘S), except on a new tab with Show the
-// bookmarks bar only on new tabs. A video filling the screen takes the bar away.
+// bookmarks bar only on new tabs, or under the address's row above the page. A video filling the screen takes the bar away.
 //
 // Icons only (idea 980), also off unless asked for: every bookmark as its
 // icon alone, its name on hover, as Edge's "Show icons only" and Vivaldi's
@@ -185,6 +187,8 @@ struct BookmarksBar: View {
         var iconsOnly = false
         let act: () -> Void
         @State private var hovering = false
+        /// Drawn again when an icon arrives (Favicons.arrivals).
+        @ObservedObject private var arrivals = Favicons.shared.arrivals
 
         /// Its icon alone: renamed to nothing, or every bookmark with icons
         /// only. A folder keeps its name.
@@ -267,6 +271,9 @@ struct BookmarkActions: View {
             Button("Open in Split View") { browser.openInSplit(url) }
         }
         Button("Open in Private Tab") { browser.openShy(url) }
+        if let browsers = OtherBrowsers(url, from: browser.tabInFront, enabled: browser.prefs.offersOtherBrowsers) {
+            browsers.menu
+        }
         Divider()
         Button("Rename…") { bookmarks.askRename(node) }
         Button("Edit Address…") { bookmarks.askAddress(node) }
@@ -293,6 +300,10 @@ struct BookmarkActions: View {
         Divider()
         Button("Rename…") { bookmarks.askRename(node) }
         Button("New Folder Inside…") { bookmarks.askNewFolder(in: node.id) }
+        // Its links as a space's pinned rows (SpaceFolders.swift).
+        if browser.convertsFolders {
+            Button("Convert to Space…") { browser.askSpaceFromFolder(node) }
+        }
         Divider()
         moveMenu(node)
         Button("Remove", role: .destructive) { bookmarks.askRemove(node) }
@@ -465,6 +476,8 @@ struct SideBookmarks: View {
         /// Its name beside its mark (the icons opened over the page).
         var named = false
         @State private var hovering = false
+        /// Drawn again when an icon arrives (Favicons.arrivals).
+        @ObservedObject private var arrivals = Favicons.shared.arrivals
 
         private var url: URL? { node.url.flatMap(URL.init(string:)) }
         private var title: String { node.unnamed ? (node.host ?? node.title) : node.title }
