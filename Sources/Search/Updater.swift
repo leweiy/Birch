@@ -133,6 +133,21 @@ final class Updater: ObservableObject {
     /// checks every time.
     func checkIfDue(then say: @escaping (String) -> Void) {
         self.say = say
+        if !Store.testing && Bundle.main.bundleURL.path == "/Applications/Birch.app" {
+            refreshBirch()
+            if clock == nil {
+                clock = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refreshBirch() }
+                }
+                // The signed Search feed still supplies optional add-ons.
+                Task { _ = await Updater.fetch() }
+                addonClock = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
+                    Task { @MainActor in _ = await Updater.fetch() }
+                }
+            }
+            return
+        }
+        guard Store.testing else { return }
         Swap.sweep()
         // And again every hour for as long as the app is up — a browser that
         // is left open for a week would otherwise never look.
@@ -144,6 +159,30 @@ final class Updater: ObservableObject {
         }
         // At every launch, whenever the last look was.
         check { _ in }
+    }
+
+    private var addonClock: Timer?
+    private var requestedBuild: Int?
+
+    func refreshBirch(manual: Bool = false) {
+        guard !Store.testing, Bundle.main.bundleURL.path == "/Applications/Birch.app" else { return }
+        let found = BirchUpdate.read(in: BirchUpdate.directory, installed: Self.build)
+        let next = found.map(Stage.ready) ?? .none
+        lastChecked = Date()
+        if next != stage {
+            stage = next
+            if let found { say?("Birch \(found.version) is ready. Restart to update.") }
+        }
+        if manual && found == nil { say?("No local Birch update is ready") }
+    }
+
+    func restartToUpdate() {
+        guard case .ready(let offered) = stage, !Store.testing,
+              Bundle.main.bundleURL.path == "/Applications/Birch.app",
+              BirchUpdate.read(in: BirchUpdate.directory, installed: Self.build) == offered
+        else { refreshBirch(manual: true); return }
+        requestedBuild = offered.build
+        relaunch()
     }
 
     private var clock: Timer?
@@ -158,6 +197,7 @@ final class Updater: ObservableObject {
     /// Search › Check for Updates…: the result is said in the line at the
     /// foot of the window, and an available update is offered in the menu.
     func checkByHand() {
+        if !Store.testing { refreshBirch(manual: true); return }
         switch stage {
         case .ready(let next):
             say?("Search \(next.version) is ready — relaunch to use it")
@@ -356,11 +396,18 @@ final class Updater: ObservableObject {
 
     private var relaunchRequested = false
 
-    func cancelRelaunch() { relaunchRequested = false }
+    func cancelRelaunch() { relaunchRequested = false; requestedBuild = nil }
 
     func relaunchAfterQuit() {
         guard relaunchRequested else { return }
         relaunchRequested = false
+        if let build = requestedBuild {
+            let helper = Process()
+            helper.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            helper.arguments = ["-I", BirchUpdate.directory.appendingPathComponent("update.py").path,
+                                "install", String(getpid()), String(build)]
+            do { try helper.run(); return } catch { Self.log.error("Could not start Birch update helper") }
+        }
         let waiter = Process()
         waiter.executableURL = URL(fileURLWithPath: "/bin/sh")
         waiter.arguments = Relaunch.arguments(

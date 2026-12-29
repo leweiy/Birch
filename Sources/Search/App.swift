@@ -3032,9 +3032,9 @@ private struct UpdateMenuItem: View {
         case .none:
             Button(updater.checking ? "Checking for Updates…" : "Check for Updates…") { updater.checkByHand() }
                 .disabled(updater.checking)
-        // fork: a release upstream is news, never an install. Only .waiting
-        // happens in Birch; the others say the same rather than install.
-        case .waiting, .fetching, .ready, .offered:
+        case .ready:
+            Button("Restart to Update") { updater.restartToUpdate() }
+        case .waiting, .fetching, .offered:
             Button("View Upstream Changelog") { Upstream.openChangelog() }
         }
     }

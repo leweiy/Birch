@@ -1896,7 +1896,7 @@ struct SettingsPanel: View {
         switch updater.stage {
         case .none: return "Updates"
         case .fetching(let next): return "Search \(next.version) is downloading…"
-        case .ready(let next): return "Search \(next.version) is ready"
+        case .ready(let next): return "Birch \(next.version) is ready"
         case .offered(let next), .waiting(let next): return "Search \(next.version) is out upstream"  // fork:
         }
     }
@@ -1904,8 +1904,8 @@ struct SettingsPanel: View {
     private var versionDetail: String {
         switch updater.stage {
         case .none:
-            return updater.lastChecked.map { "Checked \($0.formatted(.relative(presentation: .named))), every hour on its own" }
-                ?? "Checked every hour on its own"
+            return updater.lastChecked.map { "Checked \($0.formatted(.relative(presentation: .named))), local builds checked every minute" }
+                ?? "Local builds checked every minute"
         case .fetching(let next):
             return next.notes ?? "Quietly, in the background. Nothing you have set is touched"
         case .ready(let next):
@@ -1922,13 +1922,12 @@ struct SettingsPanel: View {
         switch updater.stage {
         case .none:
             Pill(updater.checking ? "Checking…" : "Check now") {
-                updater.check { found in
-                    if found == nil { browser.announce("This is the latest one") }
-                }
+                updater.checkByHand()
             }
             .disabled(updater.checking)
-        // fork: no Install, Download or Relaunch: only the changelog.
-        case .fetching, .ready, .offered, .waiting:
+        case .ready:
+            Pill("Restart to Update", filled: true) { updater.restartToUpdate() }
+        case .fetching, .offered, .waiting:
             Pill("View Changelog", filled: true) { Upstream.openChangelog() }
         }
     }

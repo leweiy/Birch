@@ -47,8 +47,8 @@ enum UpdateNotice {
     @MainActor
     static func act(_ kind: Kind) {
         switch kind {
-        case .ready: Updater.shared.relaunch()
-        case .waiting: Updater.shared.install()
+        case .ready: Updater.shared.restartToUpdate()
+        case .waiting: Upstream.openChangelog()
         }
     }
 }
