@@ -18,7 +18,7 @@ enum Fork {
 /// The upstream release this fork is based on. Kept in step with the UPSTREAM
 /// file at the repo root: merging upstream means bumping both together.
 enum Upstream {
-    nonisolated static let version = "1.0.30"
+    nonisolated static let version = "1.0.31"
 
     /// The upstream app, when it is installed beside Birch.
     nonisolated static let bundleID = "com.officecommun.search"

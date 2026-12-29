@@ -214,6 +214,37 @@ struct SettingsPanel: View {
         }
     }
 
+    private func restoreBookmarks() {
+        let copies = Backups.bookmarkCopies(of: "bookmarks.json")
+        guard !copies.isEmpty else {
+            browser.announce("No bookmark backups on this Mac yet")
+            return
+        }
+        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 280, height: 26), pullsDown: false)
+        for file in copies {
+            let when = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            picker.menu?.addItem(withTitle: when?.formatted(date: .abbreviated, time: .standard) ?? file.lastPathComponent,
+                                  action: nil, keyEquivalent: "")
+        }
+        picker.selectItem(at: 0)
+        let alert = NSAlert()
+        alert.messageText = "Restore missing bookmarks?"
+        alert.informativeText = "Choose a backup on this Mac. Current bookmarks stay. With sync on, restored bookmarks go to your other devices too."
+        alert.accessoryView = picker
+        alert.addButton(withTitle: "Restore")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn, copies.indices.contains(picker.indexOfSelectedItem) else { return }
+        do {
+            let data = try Data(contentsOf: copies[picker.indexOfSelectedItem])
+            let backup = try JSONDecoder().decode([Bookmark].self, from: data)
+            let store = Profiles.bookmarks(Profile.personalID)
+            let restored = BookmarkSync.join(store.roots, backup)
+            let count = Bookmarks.count(restored) - store.count
+            store.adopt(restored)
+            browser.announce(count == 1 ? "Restored 1 bookmark" : "Restored \(count) bookmarks")
+        } catch { browser.announce("Couldn't read that bookmark backup") }
+    }
+
     private func follow(_ asked: String?) {
         guard let asked, let wanted = Page.named(asked), wanted != .ai || AI.shipped, wanted != page else { return }
         if found == nil { query = "" }
@@ -803,9 +834,16 @@ struct SettingsPanel: View {
         case "updates.version": return versionTitle
         // ⌃ while it picks the tabs (Settings › Spaces & Pins).
         case "tabs.shortcuts" where prefs.usesSpaces && prefs.spacesOnCommand: return "Show tab numbers while ⌃ is held"
+        // A line shows no detail: say it in the title, where it is read.
+        case "pins.meetings" where meetingsDenied: return "Next meeting on calendar pins: Calendars access is off in System Settings › Privacy & Security"
         default: return item.title
         }
     }
+
+    @State private var choosingCalendars = false
+
+    /// On, but macOS no longer lets Search read Calendars (revoked since). Reading the status doesn't ask.
+    private var meetingsDenied: Bool { prefs.showsMeetingCountdown && !MeetingClock.allowed }
 
     private func detail(of item: SettingsItem) -> String {
         switch item.id {
@@ -839,6 +877,7 @@ struct SettingsPanel: View {
                 : Passkeys.access == .denied
                 ? "macOS was told no: System Settings › Privacy & Security › Passkeys"
                 : item.detail
+        case "pins.meetings" where meetingsDenied: return "Calendars access is off in System Settings › Privacy & Security"
         case "shield": return shield.trouble ?? item.detail
         case "updates.version": return versionDetail
         case "arc.import": return arcHere ? item.detail : "Arc isn't on this Mac. Bring Things Over can read an export"
@@ -955,6 +994,11 @@ struct SettingsPanel: View {
             // Coming from another browser, now or any time later: the same
             // page as File › Bring Things Over… and the Welcome's.
             Pill("Bring Things Over…") { browser.lead(to: InternalPage(.importing)) }
+        case "general.settingsFile":
+            HStack(spacing: 8) {
+                Pill("Export…") { browser.exportSettings() }
+                Pill("Import…") { browser.importSettings() }
+            }
         case "general.exportSpaces":
             Pill("Export Spaces…") { browser.exportSpaces() }
         case "general.exportBookmarks":
@@ -964,8 +1008,10 @@ struct SettingsPanel: View {
             // Sync with iCloud too, this Mac bridges the two (ICloudSync).
             Switch(on: Binding(get: { sync.on }, set: { $0 ? sync.choose() : sync.turnOff() }))
         case "handoff": Switch(on: $prefs.handoff)
-        case "news.note": Switch(on: $prefs.updateNote)
         case "icloud":
+            if browser.profileID == Profile.personalID, !Backups.bookmarkCopies(of: "bookmarks.json").isEmpty {
+                Pill("Restore Bookmarks…") { restoreBookmarks() }
+            }
             // Off limits in a build not signed for iCloud.
             let locked = !icloud.on && !icloud.available
             Switch(on: Binding(get: { icloud.on }, set: { $0 ? icloud.turnOn() : icloud.turnOff() }))
@@ -993,8 +1039,6 @@ struct SettingsPanel: View {
         case "downloads.button": Switch(on: $prefs.alwaysShowsDownloads)
         case "downloads.icons": Switch(on: $prefs.downloadIcons)
         case "downloads.speed": Switch(on: $prefs.showsDownloadSpeed)
-        case "tabs.numberStays": Switch(on: $prefs.tabNumberStays)
-        case "field.bookmarksAfter": Switch(on: $prefs.bookmarksAfterHistory)
         case "downloads.screenshots": ScreenshotsSwitch(prefs: prefs)
         case "downloads.open":
             Picker("Open Downloads", selection: $prefs.downloadsOpening) {
@@ -1021,10 +1065,17 @@ struct SettingsPanel: View {
             Pictures(options: TabsLayout.allCases.map { ($0, $0.title, AnyView(LayoutPicture(layout: $0))) },
                      selection: Binding(
                         get: { prefs.tabsLayout },
-                        set: { layout in withAnimation(Motion.glide) { prefs.tabsLayout = layout } }
+                        set: { layout in
+                            if layout == prefs.tabsLayout {
+                                Browser.showTabs(sideHides: prefs.sideHides, sidebar: prefs.sidebar)
+                            }
+                            withAnimation(Motion.glide) { prefs.tabsLayout = layout }
+                        }
                      ))
         case "sidebar.hides": Switch(on: $prefs.sideHides)
         case "sidebar.slides": Switch(on: $prefs.slidesColumn)
+        case "sidebar.liveReflow": Switch(on: $prefs.liveReflow)
+        case "sidebar.expandPlayers": Switch(on: $prefs.expandPlayers)
         case SpotifyPlayer.settingKey: Switch(on: $prefs.showsSpotifyPlayer)
         case SpotifyRowStyle.key:
             Segmented(options: SpotifyRowStyle.allCases.map { ($0, $0.title) }, selection: $prefs.spotifyRowStyle)
@@ -1062,6 +1113,7 @@ struct SettingsPanel: View {
                                                            set: { place in withAnimation(Motion.glide) { prefs.addressPlace = place } }))
         case "window.glass": Switch(on: $prefs.glass)
         case "window.glass.pages": Switch(on: $prefs.glassPages)
+        case "window.glass.dark": PercentSlider(value: $prefs.glassDark)
         case "window.glass.style": Segmented(options: GlassStyle.allCases.map { ($0, $0.title) }, selection: $prefs.glassStyle)
         case "window.glass.clear": Slider(value: $prefs.glassClear, in: 0...1).controlSize(.small).frame(width: 160)
         case "window.glass.grain": Slider(value: $prefs.glassGrain, in: 0...1).controlSize(.small).frame(width: 160)
@@ -1147,6 +1199,7 @@ struct SettingsPanel: View {
                 get: { prefs.bookmarksInSidebar },
                 set: { on in withAnimation(Motion.glide) { prefs.bookmarksInSidebar = on } }
             ))
+        case "bookmarks.side.reuse": Switch(on: $prefs.sideBookmarksReuse)
         case "motion.instant": Switch(on: $prefs.instantMotion)
         case "motion.downloads": Switch(on: $prefs.animatesDownloads)
         case "motion.snappySpaces": Switch(on: $prefs.snappySpaces)
@@ -1167,6 +1220,11 @@ struct SettingsPanel: View {
             .labelsHidden()
             .pickerStyle(.menu)
             .fixedSize()
+        case "tabs.newRowTop":
+            Switch(on: Binding(
+                get: { prefs.newTabRowOnTop },
+                set: { on in withAnimation(Motion.glide) { prefs.newTabRowOnTop = on } }
+            ))
         case "tabs.privateWindow": Switch(on: $prefs.privateTabsInSeparateWindow)
         case "tabs.newPrivate": Switch(on: $prefs.newTabsArePrivate)
         case "tabs.newEveryTime": Switch(on: $prefs.newTabEveryTime)
@@ -1177,9 +1235,11 @@ struct SettingsPanel: View {
         case "tabs.closeUnderField": Switch(on: $prefs.closeUnderField)
         case "tabs.closeGroupedTabs": Switch(on: $prefs.closesGroupedTabs)
         case "tabs.closeGoesBack": Switch(on: $prefs.closeGoesBack)
+        case "tabs.closeAfterApp": Switch(on: $prefs.closesLeftoverTabs)
         case "home.tiles": Switch(on: $prefs.homeTiles)
         case "tabs.switcherBehindFirst": Switch(on: $prefs.switcherBehindFirst)
         case "tabs.switcherLeavesOutPins": Switch(on: $prefs.switcherLeavesOutPins)
+        case "tabs.numberStays": Switch(on: $prefs.tabNumberStays)
         case "tabs.keysLeaveOutPins":
             Picker("Pins counted by tab shortcuts", selection: $prefs.tabKeyPins) {
                 Text("All pinned tabs").tag(TabKeyPins.all)
@@ -1208,7 +1268,9 @@ struct SettingsPanel: View {
         case "tabs.sleep.dim": Switch(on: $prefs.dimsSleepingTabs)
         case "tabs.sleep.dimWaitingPins": Switch(on: $prefs.dimsWaitingPins)
         case "tabs.keepAwakeRing": Switch(on: $prefs.ringsKeptAwakeTabs)
+        case PageLimit.key: PageLimitPicker(prefs: prefs)
         case "tabs.sleep.selfSaving": Switch(on: $prefs.sleepsSelfSaving)
+        case "panel.keeps": Switch(on: $prefs.keepsPanelSite)
         case "pins.colours": Switch(on: $prefs.pinColours)
         case "tabs.memory": Switch(on: $prefs.showsTabMemory)
         case "tabs.pullRequestStatus": Switch(on: $prefs.showsPullRequestStatus)
@@ -1279,6 +1341,7 @@ struct SettingsPanel: View {
         case "links.little.tabs": Switch(on: $prefs.linksFindTabs)
         case "float.style": Segmented(options: FloatStyle.allCases.map { ($0, $0.title) }, selection: $prefs.floatStyle)
         case YouTubePiPSkip.key: Switch(on: $prefs.floatYouTubeSkipAd)
+        case ScrolledPast.key: Switch(on: $prefs.floatsScrolled)
         case "float.own":
             Segmented(options: FloatOwn.allCases.map { ($0, $0.title) }, selection: $prefs.floatOwn, wide: true)
                 .frame(maxWidth: 340)
@@ -1298,6 +1361,9 @@ struct SettingsPanel: View {
             else { Text("Unavailable on this Mac").foregroundStyle(Palette.muted) }
         case "translate.target":
             if PageTranslator.available { TranslateTargetPicker(prefs: prefs) }
+            else { Text("Requires macOS 15").foregroundStyle(Palette.muted) }
+        case "translate.automatic":
+            if PageTranslator.available { AutomaticTranslationControl(prefs: prefs) }
             else { Text("Requires macOS 15").foregroundStyle(Palette.muted) }
         case "pageZoom":
             // The number itself takes it back to 100%.
@@ -1343,6 +1409,7 @@ struct SettingsPanel: View {
         case "spaces.buttons": Switch(on: $prefs.spaceButtons)
         case "spaces.dots": Switch(on: $prefs.spaceDots)
         case "spaces.plus": Switch(on: $prefs.spacePlus)
+        case "spaces.buttons.everyProfile": Switch(on: $prefs.spaceButtonsEveryProfile)
         case "spaces.heading": Switch(on: $prefs.spaceHeading)
         case "spaces.wrap": Switch(on: $prefs.wrapSpaces)
         case "spaces.spread": Switch(on: $prefs.spreadDoor)
@@ -1350,6 +1417,26 @@ struct SettingsPanel: View {
         case "links.ask": Switch(on: $prefs.asksSpaceForLinks)
         case "pins.sameTab": Switch(on: $prefs.pinsSameTab)
         case "pins.list": Switch(on: $prefs.listsPins)
+        // Turned on, macOS is asked whether Search may read Calendars; a no
+        // leaves it off and says why.
+        case "pins.meetings":
+            HStack(spacing: 10) {
+                // Every calendar counts until some are chosen off.
+                Pill("Choose…") { choosingCalendars = true }
+                    .disabled(!prefs.showsMeetingCountdown || !MeetingClock.allowed)
+                    .opacity(prefs.showsMeetingCountdown && MeetingClock.allowed ? 1 : 0.4)
+                Switch(on: Binding(get: { prefs.showsMeetingCountdown }, set: { on in
+                    guard on else { prefs.showsMeetingCountdown = false; return }
+                    Task { @MainActor in
+                        guard await MeetingClock.shared.ask() else {
+                            browser.announce("Search may not read Calendars: System Settings › Privacy & Security › Calendars")
+                            return
+                        }
+                        prefs.showsMeetingCountdown = true
+                    }
+                }))
+            }
+            .sheet(isPresented: $choosingCalendars) { MeetingCalendarsSheet(prefs: prefs) }
         case "pins.listedTiles": Switch(on: $prefs.listedPinsTiles)
         case "pins.folderPeek": Switch(on: $prefs.pinFolderPeek)
         case "tabs.preview": Switch(on: $prefs.tabPreviews)
@@ -1362,6 +1449,8 @@ struct SettingsPanel: View {
         case "field.window": Switch(on: $prefs.fieldOnWindow)
         case "newtab.high": Switch(on: $prefs.newTabFieldHigh)
         case "newtab.arc": Switch(on: $prefs.arcTabPopup)
+        case "field.bookmarksAfter": Switch(on: $prefs.bookmarksAfterHistory)
+        case "news.note": Switch(on: $prefs.updateNote)
         case "start.fresh":
             Picker("", selection: $prefs.startupMode) {
                 Text("Continue where you left off").tag(Preferences.StartupMode.continueLast)
@@ -1465,6 +1554,7 @@ struct SettingsPanel: View {
         case "swipe.taps": Switch(on: $prefs.swipeTaps)
         case "autoscroll": Switch(on: $prefs.autoScroll)
         case "wheel.smooth": Switch(on: $prefs.wheelGlides)
+        case "pages.bounce": Switch(on: $prefs.bounces)
         case "wheel.zoom": Switch(on: $prefs.wheelZoom)
         case "bookmarks.fromMenu":
             VStack(alignment: .leading, spacing: 6) {
@@ -1483,6 +1573,7 @@ struct SettingsPanel: View {
         case "about.notes": Pill("What's New…") { browser.lead(to: InternalPage(.notes)) }
         case "developer.local": Switch(on: $prefs.developerLocal)
         case "bench": Switch(on: $prefs.bench)
+        case "scripting.setURL": Switch(on: $prefs.scriptsSetAddress)
         case "agents": Switch(on: $prefs.agents)
         case "news.updates": OptInSettingsField(betaOnly: false) { _ = browser.open($0, foreground: true) }
         case "news.iphone": OptInSettingsField(betaOnly: true) { _ = browser.open($0, foreground: true) }
@@ -1590,8 +1681,8 @@ struct SettingsPanel: View {
                 SpaceRouteList(prefs: prefs)
                     .under()
             }
-        case "pages.120":
-            if !searched, PageTranslator.available, !prefs.translateAlways.isEmpty {
+        case "translate.target":
+            if !searched, PageTranslator.available, prefs.automaticTranslation, !prefs.translateAlways.isEmpty {
                 TranslateLanguageList(prefs: prefs)
                     .under()
             }
@@ -2038,6 +2129,24 @@ struct SettingRow<Control: View>: View {
         .padding(.trailing, 14)
         .padding(.vertical, 10)
         .background(lit ? Palette.hover : .clear)
+    }
+}
+
+/// Limit memory of open pages: Off, or a share of this Mac's memory. A view
+/// of its own: one menu more in tabsControl's switch and it no longer
+/// compiles in a debug build.
+private struct PageLimitPicker: View {
+    @ObservedObject var prefs: Preferences
+
+    var body: some View {
+        Picker("", selection: $prefs.pageLimit) {
+            ForEach(PageLimit.allCases) { limit in
+                Text(limit.title).tag(limit)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .fixedSize()
     }
 }
 
@@ -2581,5 +2690,104 @@ private struct SettingsScrollKept: ViewModifier {
         content.scrollKept(goingTo ? nil : key.flatMap { browser.settingsScrolls[$0] }) { offset in
             if let key { browser.settingsScrolls[key] = offset }
         }
+    }
+}
+
+/// A setting from nought to one, with how much it is written beside it.
+private struct PercentSlider: View {
+    @Binding var value: Double
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Slider(value: $value, in: 0...1).controlSize(.small).frame(width: 160)
+            Text("\(Int((value * 100).rounded()))%")
+                .font(.system(size: 11).monospacedDigit()).foregroundStyle(Palette.muted)
+                .frame(width: 40, alignment: .trailing)
+        }
+    }
+}
+
+/// Which of the Mac's calendars count for the countdown on calendar pins:
+/// by account, a switch each, on counting. Every one counts until chosen off.
+private struct MeetingCalendarsSheet: View {
+    @ObservedObject var prefs: Preferences
+    @Environment(\.dismiss) private var dismiss
+    @State private var calendars: [Meetings.CalendarInfo] = []
+    @State private var loaded = false
+
+    private var accounts: [String] {
+        var seen: [String] = []
+        for calendar in calendars where !seen.contains(calendar.account) { seen.append(calendar.account) }
+        return seen
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Calendars that count")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+            Text("A pinned calendar shows the next meeting from these. Turn off the ones that aren't on that site.")
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if loaded && calendars.isEmpty {
+                Text("No calendars to choose from")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.muted)
+                    .frame(maxWidth: .infinity, minHeight: 80)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(accounts, id: \.self) { account in
+                            Text(account.isEmpty ? "Other" : account)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Palette.muted)
+                                .padding(.top, 8)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(calendars.filter { $0.account == account }) { calendar in
+                                HStack(spacing: 10) {
+                                    Circle()
+                                        .fill(Color(red: calendar.red, green: calendar.green, blue: calendar.blue))
+                                        .frame(width: 10, height: 10)
+                                    Text(calendar.title)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Palette.ink)
+                                    Spacer(minLength: 8)
+                                    Switch(on: counts(calendar.id))
+                                        .accessibilityElement()
+                                        .accessibilityLabel("\(calendar.title), counts")
+                                        .accessibilityValue(counts(calendar.id).wrappedValue ? "on" : "off")
+                                        .accessibilityAddTraits(.isButton)
+                                        .accessibilityAction { counts(calendar.id).wrappedValue.toggle() }
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 280)
+            }
+            HStack {
+                Spacer()
+                Pill("Done", filled: true) { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 360)
+        .task {
+            calendars = await MeetingClock.shared.calendars()
+            loaded = true
+        }
+    }
+
+    private func counts(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { !prefs.skippedMeetingCalendars.contains(id) },
+            set: { on in
+                var skipped = prefs.skippedMeetingCalendars.filter { $0 != id }
+                if !on { skipped.append(id) }
+                prefs.skippedMeetingCalendars = skipped
+            }
+        )
     }
 }

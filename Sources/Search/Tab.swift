@@ -42,29 +42,45 @@ enum Web {
     /// What every view says it is after "AppleWebKit … (KHTML, like Gecko)"
     /// — web tabs and extension views alike (see Extensions.init).
     ///
-    /// The version is the Safari this Mac has, since its WebKit is the one
-    /// every tab runs on. A fixed number went out of date with every macOS:
-    /// a page told "Safari 26" by an engine that is Safari 18 sends what the
-    /// engine can't run.
+    /// The version is the Safari this Mac's WebKit belongs to. A fixed number
+    /// went out of date with every macOS, and the installed Safari's is not
+    /// it either: Safari is updated on its own on the two macOS before the
+    /// newest, with a WebKit of its own inside, while every other app keeps
+    /// the one macOS came with. On macOS 26 with Safari 27.3, a page told
+    /// "Safari 27.3" by an engine that is Safari 26's sent what the engine
+    /// can't run: Google Sheets its WebAssembly calculator, which failed on
+    /// the first cell edited (#2366).
     static let userAgentName = "Version/\(safariVersion) Safari/605.1.15"
 
     private static var safariVersion: String {
+        let webKit = Bundle(for: WKWebView.self).infoDictionary?["CFBundleVersion"] as? String
+        let os = ProcessInfo.processInfo.operatingSystemVersion
         for path in ["/System/Cryptexes/App/System/Applications/Safari.app", "/Applications/Safari.app"] {
-            if let version = Bundle(path: path)?.infoDictionary?["CFBundleShortVersionString"] as? String {
-                return version
+            if let info = Bundle(path: path)?.infoDictionary, let version = info["CFBundleShortVersionString"] as? String {
+                return safariVersion(installed: version, build: info["CFBundleVersion"] as? String, webKit: webKit, os: os)
             }
         }
-        // Safari can't be read: say the Safari this macOS shipped with, the
-        // oldest its WebKit can be. Under-claiming gets a page older code
-        // that still runs; over-claiming is what this avoids.
-        //
-        // This hardly ever runs. Safari can't be removed from modern macOS,
-        // so reading the installed Safari above should always work. The
-        // formula only matters if that read fails.
-        //
-        // From macOS 26 Safari shares its number; before, it was 3 ahead (14 -> 17, 15 -> 18).
-        let os = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-        return os >= 26 ? "\(os).0" : "\(os + 3).0"
+        return safariVersion(installed: nil, build: nil, webKit: webKit, os: os)
+    }
+
+    /// The installed Safari's version while it runs on macOS's own WebKit,
+    /// their builds then being of one release (21624.5.… both); otherwise,
+    /// or where Safari can't be read, the Safari this macOS came with. That
+    /// one can be a little under what its WebKit is: it gets a page older
+    /// code that still runs, where over-claiming breaks it.
+    nonisolated static func safariVersion(installed: String?, build: String?, webKit: String?, os: OperatingSystemVersion) -> String {
+        func release(_ build: String?) -> [Int]? {
+            let parts = (build ?? "").split(separator: ".").prefix(2).compactMap { Int($0) }
+            return parts.count == 2 ? parts : nil
+        }
+        if let installed, let safari = release(build), let engine = release(webKit), !engine.lexicographicallyPrecedes(safari) {
+            return installed
+        }
+        // From macOS 26 Safari shares its number; before, it was 3 ahead
+        // (14 -> 17, 15 -> 18). The point release is macOS's, up to .6: the
+        // ones after bring security fixes and no newer Safari.
+        let major = os.majorVersion >= 26 ? os.majorVersion : os.majorVersion + 3
+        return "\(major).\(min(os.minorVersion, 6))"
     }
 
     /// One pool for every tab. The property is deprecated and said to do
@@ -508,10 +524,10 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     var passingVeils: [Veil] = []
     var passingCSS: String { passingVeils.map { "\n" + $0.rule }.joined() }
 
-    @Published private(set) var title = "" {
+    @Paced private(set) var title = "" {
         didSet { if title != oldValue { TidyTitles.saw(self) } }
     }
-    @Published private(set) var address: URL? {
+    @Paced private(set) var address: URL? {
         didSet { if address != oldValue { clearPullRequestStatus() } }
     }
     @Published private(set) var pullRequestStatus: PullRequestStatus?
@@ -549,7 +565,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     /// and its certificate are still the old one's: what is said about the
     /// connection, and which passwords a sign-in box is offered, go by this
     /// one, set when the new page has arrived.
-    @Published private(set) var committed: URL?
+    @Paced private(set) var committed: URL?
     var printCancellations: PrintSheet.Cancellations?
     /// The view has drawn its first frame; until then the peek shows its
     /// skeleton (see PeekSkeleton). True from the start on a WebKit that
@@ -590,7 +606,8 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     func didCommit() {
         documentGeneration &+= 1
         needsTopColor = true
-        if pageColor != nil { pageColor = nil }
+        // The last page's colour stays until this one's is read: from one
+        // dark page to the next, the row went white in between (#2729).
         passingVeils = []
         codeFieldID = nil
         built?.clearMessageCodeHint()
@@ -624,6 +641,8 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         if let built {
             if let url = built.url { committed = url }
             PrintSheet.didCommit(self)
+            let site = SiteStyles.host(of: built.url)
+            SiteFonts.hand(SiteStyles.shared.css(on: site), of: site, to: built)
             DevToolsPackages.documentChanged(built)
         }
         // A link followed out of an article is a page, not an article: ⇧⌘R
@@ -780,7 +799,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
 
     /// The site's icon, for tabs set to wear one. From the cache the moment
     /// the tab has an address, and from the page a moment after it loads.
-    @Published var icon: NSImage?
+    @Paced var icon: NSImage?
     /// The page's own colour: its background, else its theme-color. The
     /// address row takes it with Show only the site, as Arc's does
     /// (PageTint, Toolbar.swift).
@@ -1213,6 +1232,11 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     /// hand you back to it when they are done.
     var opener: Tab.ID?
 
+    /// Opened for a link, from another app or a ⌘-click, rather than by you:
+    /// a tab that may be left over once its page sends you on to an app
+    /// (LeftoverTabs.swift). A tab with an opener is one too.
+    var forLink = false
+
     /// A window a page opened at a size of its own, or without a toolbar:
     /// a pop-up, not a link. It is named by its site, never by its title — a
     /// page that opens one can call it anything, "Sign in with Google" over
@@ -1483,6 +1507,8 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
                       self.colorRequest == request else { return }
                 guard web.window != nil, let image, let color = Tab.commonColor(in: image) else {
                     self.needsTopColor = true
+                    // Looked at, with no colour of its own: not the last page's.
+                    if web.window != nil, image != nil, self.pageColor != nil { self.pageColor = nil }
                     return
                 }
                 if color != self.pageColor { self.pageColor = color }
@@ -1741,7 +1767,8 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         // opened in a tab behind (a link's Open in New Tab) fitted a
         // zero-wide view and stayed a thin strip that zoom couldn't bring
         // to a readable size (#2488). An HTML page lays out again anyway.
-        let web = PageView(frame: NSRect(origin: .zero, size: PageView.lastSize), configuration: configuration)
+        let make = { PageView(frame: NSRect(origin: .zero, size: PageView.lastSize), configuration: self.configuration) }
+        let web = if #available(macOS 15.4, *) { Extensions.page(configuration, make) } else { make() }
         if ClearPages.on { ClearPages.apply(web) }
         // The trackpad pinch is WebKit's own: it magnifies what is on screen
         // and lets you move around inside it, the way pinching does everywhere
@@ -2131,6 +2158,10 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         // Every frame, so a video WebKit paused as the page went out of sight
         // still floats, including embedded players (see Isolate.watch).
         add(Isolate.watch, .atDocumentStart, mainFrameOnly: false, in: Web.world)
+        // Only while Settings says so: off, pages get nothing of it.
+        if ScrolledPast.on {
+            add(ScrolledPast.watch, .atDocumentStart, mainFrameOnly: true, in: Web.world)
+        }
         // The store's "Add to Search" only where Search can add extensions.
         // Before macOS 15.4 it was drawn all the same, and pressing it did
         // nothing at all; Settings › Extensions says what they need instead.
@@ -2211,6 +2242,8 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         // (see YouTubeAds.swift). Every frame; each script does nothing in a
         // frame that isn't YouTube's.
         scripts += YouTubeAds.scripts(for: Dusk.host(of: url ?? pageAddress))
+        // Resume after an ad even where Shield is paused (#2794).
+        add(YouTubePlayback.script(hosts: YouTubeAds.hostsThisRun), .atDocumentStart, mainFrameOnly: false, in: .page)
         // YouTube's settings menu stops at its end instead of scrolling the
         // page on (YouTubeMenus, idea 1492). Shield on or off; every frame,
         // for players embedded elsewhere; nothing in a frame not YouTube's.
@@ -2303,6 +2336,10 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     /// isn't the page itself: an offer is only made from the page's own site
     /// (ApplePasswordsOffer). Set before `fieldFocused` by FormRelay.
     var fieldFrameHost: String?
+    /// The caret's stay in the box it is in, a new one each time it comes to
+    /// a box (Forms.swift's `visit`): a scroll or a click there says the same.
+    /// Set before `fieldFocused`, as the frame is.
+    var fieldVisit: String?
 
     // MARK: cards (Cards.swift)
 
@@ -2386,6 +2423,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
                 let place = at as? [String: Double]
                 self.fieldFrameHost = origin.host
                 self.fieldFrame = frame
+                self.fieldVisit = body["visit"] as? String
                 self.fieldFocused(CGRect(x: x + (place?["x"] ?? 0), y: y + (place?["y"] ?? 0), width: w, height: h),
                                   passwords: passwords, name: name, wide: wide, code: code, typed: typed)
             }
@@ -2425,6 +2463,9 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
                 let place = at as? [String: Double]
                 self.fieldFrameHost = origin.host
                 self.fieldFrame = frame
+                // A payment frame says when the caret leaves; its box's number
+                // tells one from the next.
+                self.fieldVisit = "card \(origin.host) \(box)"
                 self.fieldFocused(CGRect(x: x + (place?["x"] ?? 0), y: y + (place?["y"] ?? 0), width: w, height: h),
                                   passwords: false, wide: false, fill: .card(kind, box: box))
             }
@@ -3504,6 +3545,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
             return
         }
         web.stopLoading()
+        if dnsRetryMade { dnsRetry.stopped() }
     }
 
     /// WebKit has no entry on this side. Reopen the page across a native
@@ -4254,7 +4296,10 @@ final class PageView: WKWebView, NSTextContent {
     /// scripts and trackers. The loading line ends here, rather than waiting
     /// on them a third of the way along (LoadingLine). Set by the navigation
     /// delegate; watched, so `dynamic`.
-    @objc dynamic var documentIn = false
+    @objc dynamic var documentIn = false {
+        didSet { if !documentIn { loadingSwipe = false } }
+    }
+    fileprivate var loadingSwipe = false
 
     /// In the room off every screen (PageRoom), and seen there.
     private var inRoom = false
@@ -5086,6 +5131,18 @@ final class PageView: WKWebView, NSTextContent {
         super.keyDown(with: event)
     }
 
+    /// Escape went to the accounts under a box (ContentView.accountKeys):
+    /// the page isn't told of its release either, which some dialogs close on.
+    var escapeKept = false
+
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 53, escapeKept {
+            escapeKept = false
+            return
+        }
+        super.keyUp(with: event)
+    }
+
     /// The same key press: the event WebKit sends back is the one it was
     /// given, and no two presses share a timestamp.
     static func same(_ one: NSEvent, _ other: NSEvent) -> Bool {
@@ -5218,8 +5275,10 @@ final class PageView: WKWebView, NSTextContent {
     /// taking it back is a shorter move than making it (#1389).
     private var peak: CGFloat = 0
     private var armedNow = false
-    /// The page was told to listen to the wheel for this gesture (armSwipe).
-    private var listening = false
+    // Decide before handing the first horizontal event to WebKit. A page
+    // that could scroll then cannot yield just by reaching its edge.
+    private enum WheelRoute { case page, loadingWheel, loadingBack }
+    private var wheelRoute: WheelRoute?
     private var showing = false
     private var going = false
     /// ⌘ held during an active two-finger swipe: releasing opens the destination
@@ -5447,9 +5506,14 @@ final class PageView: WKWebView, NSTextContent {
             zoom(factor)
             return
         }
-        if WheelGlide.on, stops == nil, glider.take(event) { return }
+        if WheelGlide.on, stops == nil {
+            if glider.take(event) { return }
+            // Fingers on a trackpad take over from what is left of a notch.
+            if event.hasPreciseScrollingDeltas { glider.stop() }
+        }
         if event.phase == .mayBegin || event.phase == .began {
             went = false
+            wheelRoute = nil
             Swipe.calm(self)
         }
         if went, event.momentumPhase != [] { return }
@@ -5461,14 +5525,16 @@ final class PageView: WKWebView, NSTextContent {
         }
         // Arm before handing the event to WebKit so the page's wheel listener
         // is queued ahead of the first sideways-leaning move, never behind it;
-        // a gesture that starts up or down still never arms it (armSwipe).
-        var preArmed = false
+        // a gesture that starts up or down still never arms it (listenForSwipe).
         if event.momentumPhase == [], Swipe.followsTheMac,
            canSwipeBack || canGoForward,
            abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY),
-           event.phase == .began || (event.phase == .changed && !spent && axis == nil && !listening) {
-            armSwipe(keep: 2)
-            preArmed = true
+           event.phase == .began || (event.phase == .changed && !spent && axis == nil && wheelRoute == nil) {
+            // Even our own passive listener would make WebKit report a
+            // wheel handler. A plain loading page needs no listener. Check
+            // again at lift in case the page gained a scroller in between.
+            wheelRoute = event.scrollingDeltaX > 0 ? loadingRoute : .page
+            if wheelRoute != .loadingBack { listenForSwipe() }
         }
         // The page gets every event first and scrolls as it always did. The
         // swipe is only read, never taken — except while its list is open,
@@ -5498,7 +5564,6 @@ final class PageView: WKWebView, NSTextContent {
             afterScroll = scrolledDown.map { Date().timeIntervalSince($0) < PageView.scrollingOn } ?? false
             peak = 0
             armedNow = false
-            listening = preArmed
             showing = false
             swipeNewTab = event.modifierFlags.contains(.command)
             holding?.cancel()
@@ -5517,14 +5582,13 @@ final class PageView: WKWebView, NSTextContent {
                 track(event)
             }
         case .changed:
-            if preArmed { listening = true }
             track(event)
         case .ended:
-            listening = false
             swipeNewTab = event.modifierFlags.contains(.command)
             release(modifiers: event.modifierFlags)
+            wheelRoute = nil
         case .cancelled:
-            listening = false
+            wheelRoute = nil
             swipeNewTab = false
             spent = true
             settle(nil)
@@ -5548,11 +5612,10 @@ final class PageView: WKWebView, NSTextContent {
             // before the gesture has said which way it means to go, so a
             // box or a grid that takes the start of a sideways gesture is
             // heard taking it (#1219); never for one that starts up or
-            // down, the scrolling it would cost (armSwipe).
-            if !listening, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY),
+            // down, the scrolling it would cost (listenForSwipe).
+            if wheelRoute == nil, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY),
                canSwipeBack || canGoForward {
-                listening = true
-                armSwipe(keep: 2)
+                listenForSwipe()
             }
             // A few points in, the gesture has shown which way it means
             // to go. Only a clearly sideways one is read further.
@@ -5575,7 +5638,22 @@ final class PageView: WKWebView, NSTextContent {
                 return
             }
             asked = Date()
-            if !listening { listening = true; armSwipe(keep: 2) }
+            if wheelRoute == nil { listenForSwipe() }
+            if back, wheelRoute == .loadingBack, let point = swipePoint {
+                // A nested panel can contain overscroll even without a
+                // scrollbar. Hit-test while the fingers move, without
+                // queuing the navigation behind a busy script at lift.
+                let gesture = pulls
+                let check = "return window.__officeSwipeCheck?.(x, y, -1)"
+                callAsyncJavaScript(check, arguments: ["x": Double(point.x), "y": Double(point.y)],
+                                    in: nil, in: Web.world) { [weak self] result in
+                    guard let self, pulls == gesture, !spent, let taken = try? result.get() as? Bool else { return }
+                    // Geometry can veto Back, never clear a wheel handler
+                    // that appeared after the gesture began.
+                    if taken { answer(free: false) }
+                    else if free == nil { free = true; tell() }
+                }
+            }
             tell()
             return
         }
@@ -5608,8 +5686,8 @@ final class PageView: WKWebView, NSTextContent {
             lastTaken = Date()
             refused = true
         }
-        guard !spent else { return }
         answered = true
+        guard !spent else { return }
         guard yes else {
             free = false
             spent = true
@@ -5634,10 +5712,14 @@ final class PageView: WKWebView, NSTextContent {
     /// other way is just nought.
     private var travel: CGFloat { max(0, back ? sideways : -sideways) }
 
+    // While zoomed, silence from the page isn't evidence of an edge. The
+    // visual viewport can pan even when the document hides horizontal overflow.
+    fileprivate var needsEdgeCheck: Bool { magnification > 1 || pageZoom > 1 }
+
     private func tell() {
         let travel = travel
         peak = max(peak, travel)
-        if free == nil, let asked, Date().timeIntervalSince(asked) > 0.18 {
+        if free == nil, !needsEdgeCheck, let asked, Date().timeIntervalSince(asked) > 0.18 {
             // A page that never answers — a PDF, a page that failed to load —
             // still has to be leavable by hand.
             free = true
@@ -5724,6 +5806,12 @@ final class PageView: WKWebView, NSTextContent {
         if moved, PageView.swipeTaps { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
     }
 
+    private var loadingRoute: WheelRoute {
+        guard isLoading, documentIn, loadingSwipe, pendingPage == nil, canGoBack,
+              !needsEdgeCheck, let skip = Swipe.canSkipWheelCheck(self) else { return .page }
+        return skip ? .loadingBack : .loadingWheel
+    }
+
     private func release(modifiers: NSEvent.ModifierFlags) {
         defer { spent = true }
         // Let go before the list came: it doesn't come now.
@@ -5742,9 +5830,21 @@ final class PageView: WKWebView, NSTextContent {
         }
         // The glide is not the page's either way (see `went`).
         went = true
+        // An unambiguous Back should not wait behind scripts in a loading
+        // document. Keep pending links, zoom, history selection and Cmd on
+        // their usual path. A page that can consume the wheel gets the last word.
+        let plainBack = back && stops == nil && !modifiers.contains(.command)
+        let route = plainBack && wheelRoute == .loadingBack ? loadingRoute : wheelRoute
+        if plainBack, route == .loadingBack {
+            go(modifiers: modifiers)
+            return
+        }
+        // During a busy first paint there may be no wheel reply at all.
+        // A hit test alone cannot clear a wheel handler.
+        let needsWheelAnswer = plainBack && route == .loadingWheel
         let gesture = pulls
         let pending = pendingPage
-        let current = pending == nil ? nil : backForwardList.currentItem
+        let current = backForwardList.currentItem
         // The page has the last word. WebKit scrolls a sideways box before
         // the page hears of the wheel event, and a page busy with each one —
         // a large Google Sheet — answers long after the fingers have lifted:
@@ -5754,14 +5854,15 @@ final class PageView: WKWebView, NSTextContent {
         // which were its own.
         let zoom = pageZoom > 0 ? pageZoom : 1
         let fallback = CGPoint(x: bounds.midX / zoom, y: bounds.midY / zoom)
-        let checkPoint = answered ? nil : (swipePoint ?? fallback)
+        let checkPoint = answered && !needsEdgeCheck ? nil : (swipePoint ?? fallback)
         heard(check: checkPoint, deltaX: back ? -1 : 1, refuseOnTimeout: free == nil) { [weak self] taken in
             guard let self, pulls == gesture else { return }
             // The load can finish while the page answers. Once committed,
             // use ordinary Back. Never stop a replacement or step past a
             // page whose pending load was cancelled elsewhere.
             let committed = pending != nil && pendingPage == nil && backForwardList.currentItem !== current
-            guard !refused, !taken, pendingPage === pending || committed else {
+            let samePage = pendingPage === pending && backForwardList.currentItem === current
+            guard !refused, !taken, !needsWheelAnswer || answered, samePage || committed else {
                 // Its own after all: the rest of the glide is the page's.
                 went = false
                 settle(nil)
@@ -5816,12 +5917,13 @@ final class PageView: WKWebView, NSTextContent {
         }
     }
 
-    /// The page's every frame told to listen to the wheel for `keep`
-    /// seconds, or to stop now (Swipe.watch): only a gesture that may be a
+    /// Tell every frame to listen to the wheel for two seconds
+    /// (Swipe.watch): only a gesture that may be a
     /// swipe needs the page's word, and a page listening to the wheel all
     /// the time costs every scroll.
-    private func armSwipe(keep: Double) {
-        let arm = "window.__officeSwipeArm && window.__officeSwipeArm(\(Int(keep * 1000))); true"
+    private func listenForSwipe() {
+        if wheelRoute == nil { wheelRoute = .page }
+        let arm = "window.__officeSwipeArm && window.__officeSwipeArm(2000); true"
         // The main frame at once; the others once WebKit has said which
         // they are.
         evaluateJavaScript(arm, in: nil, in: Web.world) { _ in }
@@ -5990,8 +6092,17 @@ final class ScrollRelay: NSObject, WKScriptMessageHandler {
         didReceive message: WKScriptMessage
     ) {
         guard let body = message.body as? [String: Any] else { return }
+        if let allowed = body["loadingSwipe"] as? Bool, message.frameInfo.isMainFrame {
+            (message.webView as? PageView)?.loadingSwipe = allowed
+        }
         if let side = body["side"] as? String {
-            MainActor.assumeIsolated { tab?.built?.answer(free: side == "free") }
+            MainActor.assumeIsolated {
+                guard let page = tab?.built else { return }
+                // A child can claim a scroll, but cannot see the top-level
+                // viewport's remaining pan distance.
+                if side == "free", !message.frameInfo.isMainFrame, page.needsEdgeCheck { return }
+                page.answer(free: side == "free")
+            }
             return
         }
         MainActor.assumeIsolated {
@@ -6030,7 +6141,9 @@ final class ScrollRelay: NSObject, WKScriptMessageHandler {
         var rounded = Math.round(Math.max(1, size) * 10);
         if (!ready && rounded === lastSize) return;
         lastSize = rounded;
-        relay.postMessage({ screens: size, ready: ready });
+        var message = { screens: size, ready: ready };
+        if (ready) message.loadingSwipe = !!window.__officeSwipeLoading?.();
+        relay.postMessage(message);
       }
       function tell() {
         var tall = height();

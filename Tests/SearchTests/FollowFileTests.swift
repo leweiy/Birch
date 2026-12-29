@@ -30,7 +30,7 @@ final class FollowFileTests: XCTestCase {
             // added: the column's slide, buttons at the top, the card in full
             // screen, the address bar and its width, the scroll bars, the glass window and the
             // Liquid Glass tab, the bounce, and ⌘1–⌘9 for spaces.
-            "slidesColumn", "doorsUp", "cardsInFullScreen", "squareFolded", "addressLine", "scrollbarsFade", "addressWidth", "glass", "glassPages", "showsSpotifyPlayer", "spotifyRowStyle", "glassGrain", "peekMissionControl",
+            "slidesColumn", "liveReflow", "doorsUp", "cardsInFullScreen", "squareFolded", "addressLine", "scrollbarsFade", "addressWidth", "glass", "glassPages", "glassDark", "showsSpotifyPlayer", "expandPlayers", "spotifyRowStyle", "glassGrain", "peekMissionControl",
             "glassClear", "glassStyle", "liquidTabs", "bounces", "spacesOnCommand",
             // The Liquid Glass tab on the live pinned square too (#2060).
             "liquidPins",
@@ -52,6 +52,8 @@ final class FollowFileTests: XCTestCase {
             "iconsTurnedByFold",
             // The bookmarks bar at the top of the sidebar (#1390).
             "bookmarksInSidebar",
+            // A sidebar bookmark goes to its open tab (#2764).
+            "sideBookmarksReuse",
             // A click on the tab you're on edits its address only (idea 951).
             "tabClickAddressOnly",
             // The bookmarks bar only on new tabs (idea 1082).
@@ -88,6 +90,8 @@ final class FollowFileTests: XCTestCase {
             "pageColourAddress",
             // The toolbar beside the Side Panel, and the panel's own.
             "panelToolbarBeside", "panelToolbar",
+            // The side panel's website kept when it closes.
+            "keepsPanelSite",
             // Back, forward and reload spaced out in their own row (#2335).
             "evenHelm",
             // The empty column under the tabs keeps the window still (#2475).

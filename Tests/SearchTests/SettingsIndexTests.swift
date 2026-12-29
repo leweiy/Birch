@@ -19,7 +19,8 @@ final class SettingsIndexTests: XCTestCase {
                            "passwords.save", "passwords.fill", "passwords.generate",
                            "passwords.apple", "passwords.apple.keep", "passwords.messages", "passwords.apple.save", "window.glass", "layout.cards", "markdown.local",
                            "tabs.closeGroupedTabs", "tabs.copySelectedAddresses", "tabs.groupColourBelow", "find.center",
-                           "float.style", YouTubePiPSkip.key, "tabs.keepAwakeRing", "links.peek.mission"]
+                           "float.style", YouTubePiPSkip.key, "tabs.keepAwakeRing", "links.peek.mission", "sidebar.liveReflow",
+                           "tabs.closeAfterApp", "sidebar.expandPlayers"]
 
     private func fresh(_ body: () -> Void) {
         let saved = touched.map { ($0, Store.settings.object(forKey: $0)) }
@@ -109,6 +110,27 @@ final class SettingsIndexTests: XCTestCase {
         }
     }
 
+    func testExpandPlayerIsOptInAndWithinTheColumn() throws {
+        let key = "sidebar.expandPlayers"
+        let row = try XCTUnwrap(SettingsIndex.item(key))
+        XCTAssertEqual(row.within, "window.column")
+        XCTAssertEqual(row.group, "window")
+        XCTAssertTrue(row.advanced)
+        XCTAssertFalse(row.findOnly)
+        for query in ["expand player", "seek", "volume"] {
+            XCTAssertTrue(SettingsIndex.find(query).contains { $0.id == key }, query)
+        }
+        fresh {
+            let prefs = Preferences()
+            XCTAssertFalse(prefs.expandPlayers)
+            XCTAssertNil(Store.settings.object(forKey: key))
+            prefs.expandPlayers = true
+            XCTAssertTrue(Preferences().expandPlayers)
+            prefs.expandPlayers = false
+            XCTAssertFalse(Preferences().expandPlayers)
+        }
+    }
+
     func testCopySelectedTabAddressesIsFindableAndOptIn() {
         let key = "tabs.copySelectedAddresses"
         XCTAssertTrue(SettingsIndex.find("copy multiple tabs").contains { $0.id == key && $0.page == .tabs })
@@ -182,6 +204,32 @@ final class SettingsIndexTests: XCTestCase {
             XCTAssertTrue(Preferences().peekMissionControl)
             prefs.peekMissionControl = false
             XCTAssertFalse(Preferences().peekMissionControl)
+        }
+    }
+
+    /// The leftover tab a link opened closes once the app has the link: a
+    /// row of Closing and switching, off unless turned on, findable by the
+    /// apps it is for.
+    func testCloseAfterAppIsFindableAndOptIn() throws {
+        let key = "tabs.closeAfterApp"
+        let row = try XCTUnwrap(SettingsIndex.item(key))
+        XCTAssertEqual(row.group, "closing")
+        XCTAssertEqual(row.page, .tabs)
+        XCTAssertEqual(row.within, "tabs.closeGoesBack")
+        XCTAssertFalse(row.advanced)
+        XCTAssertEqual(row.keys, [key])
+        for words in ["zoom", "teams", "meeting", "open in app", "leftover"] {
+            XCTAssertTrue(SettingsIndex.find(words).contains { $0.id == key }, words)
+        }
+        fresh {
+            let prefs = Preferences()
+            XCTAssertFalse(prefs.closesLeftoverTabs, "off with nothing written")
+            XCTAssertNil(Store.settings.object(forKey: key))
+            XCTAssertTrue(SettingsIndex.applies(row, prefs))
+            prefs.closesLeftoverTabs = true
+            XCTAssertTrue(Preferences().closesLeftoverTabs, "turned on, it stays on")
+            prefs.closesLeftoverTabs = false
+            XCTAssertFalse(Preferences().closesLeftoverTabs)
         }
     }
 
@@ -291,6 +339,27 @@ final class SettingsIndexTests: XCTestCase {
         }
     }
 
+    /// Dark layer: none until asked for, inside the Glass row with spaces on
+    /// or off, and kept.
+    func testDarkLayerSitsInTheGlassRow() {
+        fresh {
+            let prefs = Preferences()
+            guard let row = SettingsIndex.item("window.glass.dark") else { return XCTFail("no row") }
+            XCTAssertEqual(prefs.glassDark, 0)
+            XCTAssertEqual(row.within, "window.glass")
+            prefs.glass = false
+            XCTAssertFalse(SettingsIndex.applies(row, prefs))
+            XCTAssertEqual(SettingsIndex.needs(row, prefs), "Only with Glass on, in Appearance › Window")
+            prefs.glass = true
+            for spaces in [true, false] {
+                prefs.usesSpaces = spaces
+                XCTAssertTrue(SettingsIndex.applies(row, prefs))
+            }
+            prefs.glassDark = 0.5
+            XCTAssertEqual(Preferences().glassDark, 0.5)
+        }
+    }
+
     /// Grain and Transparency found with Glass off said to look in the
     /// space's Colour…, which has no Glass section then: they name Glass.
     func testGlassLinesDimmedSayWhatTheyNeed() {
@@ -377,6 +446,36 @@ final class SettingsIndexTests: XCTestCase {
             XCTAssertTrue(Preferences().generatesPasswords)
             prefs.fillsPasswords = false
             XCTAssertFalse(SettingsIndex.applies(item, prefs))
+        }
+    }
+
+    func testStrongPasswordHintNamesTheMissingSettingInEitherTabLayout() throws {
+        let item = try XCTUnwrap(SettingsIndex.find("Suggest strong passwords").first { $0.id == "passwords.generate" })
+        XCTAssertTrue(SettingsIndex.needs(item).contains("Apple Passwords"))
+        let requirements: [(ReferenceWritableKeyPath<Preferences, Bool>, String)] = [
+            (\.applePasswords, "passwords.apple"),
+            (\.savesPasswords, "passwords.save"),
+            (\.fillsPasswords, "passwords.fill"),
+            (\.savesToApplePasswords, "passwords.apple.save")
+        ]
+        fresh {
+            let prefs = Preferences()
+            for (key, _) in requirements { prefs[keyPath: key] = true }
+            guard #available(macOS 15.4, *) else {
+                XCTAssertFalse(SettingsIndex.applies(item, prefs))
+                XCTAssertTrue(SettingsIndex.needs(item, prefs).contains("macOS 15.4"))
+                return
+            }
+            for sidebar in [false, true] {
+                prefs.sidebar = sidebar
+                for (key, id) in requirements {
+                    prefs[keyPath: key] = false
+                    XCTAssertFalse(SettingsIndex.applies(item, prefs), id)
+                    XCTAssertEqual(SettingsIndex.needs(item, prefs), "Turn on \(SettingsIndex.item(id)?.title ?? id)")
+                    prefs[keyPath: key] = true
+                }
+                XCTAssertTrue(SettingsIndex.applies(item, prefs))
+            }
         }
     }
 
@@ -634,7 +733,9 @@ final class SettingsIndexTests: XCTestCase {
     /// half of them on the pages, and about 110 with every page's Advanced
     /// open. A budget: a row added past it takes one out.
     func testHalfAsLong() {
-        let drawn = SettingsIndex.drawn
+        // Every row written down: macOS 27, or a Mac with Apple
+        // Intelligence, offers a few this one may not.
+        let drawn = SettingsIndex.written.filter { !$0.findOnly && $0.within == nil }
         let shown = drawn.filter { !$0.advanced }
         XCTAssertLessThanOrEqual(shown.count, 163 / 2, "rows on the pages")
         XCTAssertLessThanOrEqual(drawn.count, 112 + 5, "rows with Advanced open")  // fork: Settings › Containers
@@ -650,7 +751,16 @@ final class SettingsIndexTests: XCTestCase {
     /// A line found with its row is drawn once, under that row; found
     /// alone, it is a row of the results.
     func testALineFoundWithItsRowIsDrawnOnce() {
-        let both = SettingsIndex.drawnOnce(SettingsIndex.find("new tab"), Shared.prefs)
+        let prefs = Shared.prefs
+        let before = prefs.roomyTabs
+        let beforeSide = prefs.sidebar
+        defer {
+            prefs.roomyTabs = before
+            prefs.sidebar = beforeSide
+        }
+        // The column's New tab row only counts with the tabs down a side.
+        prefs.sidebar = true
+        let both = SettingsIndex.drawnOnce(SettingsIndex.find("new tab"), prefs)
         XCTAssertTrue(both.contains { $0.id == "tabs.newPlace" })
         XCTAssertFalse(both.contains { $0.within == "tabs.newPlace" }, both.map(\.id).description)
         let closing = SettingsIndex.drawnOnce(SettingsIndex.find("⌘W"), Shared.prefs)
@@ -659,9 +769,6 @@ final class SettingsIndexTests: XCTestCase {
         let alone = SettingsIndex.drawnOnce(SettingsIndex.find("incognito"), Shared.prefs)
         XCTAssertTrue(alone.contains { $0.id == "tabs.privateWindow" })
         // A line its row leaves out, as things are set, is still found.
-        let prefs = Shared.prefs
-        let before = prefs.roomyTabs
-        defer { prefs.roomyTabs = before }
         prefs.roomyTabs = false
         let dimmed = SettingsIndex.drawnOnce(SettingsIndex.find("bigger pinned"), prefs)
         XCTAssertTrue(dimmed.contains { $0.id == "sidebar.roomy" })
@@ -703,7 +810,7 @@ final class SettingsIndexTests: XCTestCase {
             XCTAssertEqual(item?.findOnly, true, id)
             XCTAssertTrue(SettingsIndex.find(item?.title ?? "").contains { $0.id == id }, id)
         }
-        for id in ["tabs.reading", "tabs.give", "reader.twins", "field.hidesPage", "tabs.clickAddressOnly", "pages.bounce"] {
+        for id in ["tabs.reading", "tabs.give", "reader.twins", "field.hidesPage", "tabs.clickAddressOnly"] {
             XCTAssertNil(SettingsIndex.item(id), id)
         }
         XCTAssertTrue(SettingsIndex.find("export spaces").contains { $0.id == "general.exportSpaces" })
@@ -748,6 +855,8 @@ final class SettingsIndexTests: XCTestCase {
         XCTAssertTrue(SettingsIndex.lines(of: "tabs.liquid").contains { $0.id == "tabs.liquid.pins" })
         XCTAssertTrue(SettingsIndex.find("double click rename").contains { $0.id == "tabs.clickRenames" })
         XCTAssertTrue(SettingsIndex.find("backspace").contains { $0.id == "keys.backspaceBack" })
+        XCTAssertTrue(SettingsIndex.find("bounce").contains { $0.id == "pages.bounce" && $0.advanced && $0.within == "mouse.habits" })
+        XCTAssertTrue(SettingsIndex.find("elastic").contains { $0.id == "pages.bounce" })
         XCTAssertTrue(SettingsIndex.find("smooth scrolling").contains { $0.id == "wheel.smooth" && $0.advanced && $0.within == "mouse.habits" })
         XCTAssertTrue(SettingsIndex.find("site tiles").contains { $0.id == "home.tiles" })
         // The loading line: a visible switch on Appearance, found by its words.
@@ -834,6 +943,27 @@ final class SettingsIndexTests: XCTestCase {
         prefs.rememberDownload(file, for: scope, defaultFolder: base)
         try FileManager.default.removeItem(at: folder)
         XCTAssertEqual(prefs.downloadPanelFolder(for: scope, defaultFolder: base), base)
+    }
+
+    func testLiveReflowIsOffByDefaultFindableAndTurnsOn() {
+        fresh {
+            let key = "sidebar.liveReflow"
+            let prefs = Preferences()
+            XCTAssertFalse(prefs.liveReflow)
+            XCTAssertNil(Store.settings.object(forKey: key), "nothing written for the default")
+            let row = SettingsIndex.item(key)
+            XCTAssertEqual(row?.within, "window.column")
+            XCTAssertEqual(row?.advanced, true)
+            XCTAssertTrue(SettingsIndex.find("reflow").contains { $0.id == key })
+            prefs.sidebar = false
+            if let row { XCTAssertFalse(SettingsIndex.applies(row, prefs)) }
+            prefs.sidebar = true
+            if let row { XCTAssertTrue(SettingsIndex.applies(row, prefs)) }
+            XCTAssertTrue(SettingsIndex.apply(key, true, to: prefs))
+            XCTAssertTrue(prefs.liveReflow)
+            XCTAssertEqual(SettingsIndex.values(prefs)[key] as? Bool, true)
+            XCTAssertTrue(Preferences().liveReflow, "kept across launches")
+        }
     }
 
     func testDownloadSpeedIsOptInAndFindable() {
